@@ -25,6 +25,7 @@ class _AntigravityPageState extends State<AntigravityPage> {
   bool _checking = false;
   String? _inputError;
   String _lastSynced = '';
+  GoogleGeoResult? _geoResult;
   List<AntigravityCheckResult>? _results;
 
   @override
@@ -117,13 +118,19 @@ class _AntigravityPageState extends State<AntigravityPage> {
     if (proxy == null && port == null) return;
     setState(() {
       _checking = true;
+      _geoResult = null;
       _results = null;
     });
     final source =
         proxy != null && state.isWindows && Platform.isWindows
             ? win32.defaultRouteAddress()
             : null;
-    final results = await Future.wait([
+    final geoFuture = checkGoogleGeo(
+      httpProxy: proxy,
+      proxyPort: proxy == null ? port : null,
+      sourceAddress: source,
+    );
+    final domainFutures = Future.wait([
       for (final domain in antigravityDomains)
         checkAntigravity(
           Uri.https(domain, '/'),
@@ -132,9 +139,12 @@ class _AntigravityPageState extends State<AntigravityPage> {
           sourceAddress: source,
         ),
     ]);
+    final geo = await geoFuture;
+    final results = await domainFutures;
     if (!mounted) return;
     setState(() {
       _checking = false;
+      _geoResult = geo;
       _results = results;
     });
   }
@@ -159,6 +169,7 @@ class _AntigravityPageState extends State<AntigravityPage> {
         (!dedicatedEnabled || typedProxy != savedProxy);
     final checkProxy = dedicatedEnabled ? savedProxy : typedProxy;
     final canCheck = !_checking && (checkProxy != null || vpnConnected);
+    final geo = _geoResult;
     final results = _results;
 
     final IconData statusIcon;
@@ -389,6 +400,47 @@ class _AntigravityPageState extends State<AntigravityPage> {
                   label: Text(_checking ? s.antigravityChecking : s.measure),
                 ),
               ),
+              if (geo != null)
+                ListTile(
+                  dense: true,
+                  leading: Icon(
+                    geo.proxyAuthFailed
+                        ? Icons.lock_outline_rounded
+                        : geo.unsupported
+                        ? Icons.location_off_outlined
+                        : geo.countryCode != null
+                        ? Icons.public_rounded
+                        : Icons.error_outline_rounded,
+                    color:
+                        geo.proxyAuthFailed ||
+                            geo.unsupported ||
+                            geo.countryCode == null
+                        ? scheme.error
+                        : scheme.primary,
+                  ),
+                  title: Text(
+                    geo.countryCode != null
+                        ? s.antigravityGeoTitle(geo.countryCode!)
+                        : s.antigravityGeoTitleUnknown,
+                  ),
+                  subtitle: Text(
+                    geo.proxyAuthFailed
+                        ? s.antigravityProxyAuthFailed
+                        : geo.countryCode != null
+                        ? (geo.unsupported
+                            ? s.antigravityGeoUnsupported(
+                                geo.countryCode!,
+                                geo.elapsed.inMilliseconds,
+                              )
+                            : s.antigravityGeoSupported(
+                                geo.countryCode!,
+                                geo.elapsed.inMilliseconds,
+                              ))
+                        : (geo.error ?? s.antigravityGeoUnknown),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
               if (results != null)
                 for (final result in results)
                   ListTile(

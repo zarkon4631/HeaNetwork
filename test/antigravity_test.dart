@@ -644,6 +644,34 @@ void main() {
       expect(res.elapsed, lessThan(const Duration(seconds: 1)));
     });
 
+    test('detects Google GeoIP country code and flags unsupported regions', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((request) {
+        final code = request.uri.path == '/ru' ? 'RU' : 'AT';
+        request.response
+          ..statusCode = 200
+          ..write('<html><script>var ytcfg={"GL":"$code","HL":"en"};</script></html>')
+          ..close();
+      });
+
+      final supported = await checkGoogleGeo(
+        uri: Uri.parse('http://youtube.invalid/at'),
+        httpProxy: AntigravityProxy(host: '127.0.0.1', port: server.port),
+      );
+      expect(supported.countryCode, 'AT');
+      expect(supported.unsupported, isFalse);
+      expect(supported.error, isNull);
+
+      final blocked = await checkGoogleGeo(
+        uri: Uri.parse('http://youtube.invalid/ru'),
+        httpProxy: AntigravityProxy(host: '127.0.0.1', port: server.port),
+      );
+      expect(blocked.countryCode, 'RU');
+      expect(blocked.unsupported, isTrue);
+      expect(blocked.error, isNull);
+    });
+
     test('auto-starts on init without VPN and stays independent of VPN toggle', () async {
       final core = FakeCore();
       final state = makeState(core: core, elevated: true);

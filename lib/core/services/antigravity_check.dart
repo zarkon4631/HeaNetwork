@@ -4,6 +4,100 @@ import 'dart:io';
 
 import '../models/settings.dart';
 
+/// Countries where Google blocks Antigravity / Gemini API access.
+const antigravityUnsupportedCountries = {
+  'RU',
+  'BY',
+  'CN',
+  'HK',
+  'MO',
+  'IR',
+  'KP',
+  'SY',
+  'CU',
+};
+
+final _googleCountryPattern = RegExp(
+  r'"(?:GL|INNERTUBE_CONTEXT_GL)":"([A-Z]{2})"',
+);
+
+class GoogleGeoResult {
+  const GoogleGeoResult({
+    required this.elapsed,
+    this.countryCode,
+    this.proxyAuthFailed = false,
+    this.error,
+  });
+
+  final Duration elapsed;
+  final String? countryCode;
+  final bool proxyAuthFailed;
+  final String? error;
+
+  bool get unsupported =>
+      countryCode != null &&
+      antigravityUnsupportedCountries.contains(countryCode!.toUpperCase());
+}
+
+/// Detects which country code Google's own GeoIP assigns to the egress IP of
+/// [httpProxy] or [proxyPort] by reading YouTube's `GL` marker.
+Future<GoogleGeoResult> checkGoogleGeo({
+  Uri? uri,
+  int? proxyPort,
+  AntigravityProxy? httpProxy,
+  String? sourceAddress,
+  Duration timeout = const Duration(seconds: 10),
+}) async {
+  final target = uri ?? Uri.https('www.youtube.com', '/');
+  final watch = Stopwatch()..start();
+  if (httpProxy != null) {
+    final res = await _fetchViaHttpProxy(
+      target,
+      httpProxy,
+      sourceAddress: sourceAddress,
+      timeout: timeout,
+      maxBytes: 262144,
+      userAgent: 'Mozilla/5.0',
+      stopOn: (bytes) =>
+          _googleCountryPattern.hasMatch(latin1.decode(bytes)),
+    );
+    if (res.proxyAuthFailed) {
+      return GoogleGeoResult(elapsed: watch.elapsed, proxyAuthFailed: true);
+    }
+    if (res.error != null) {
+      return GoogleGeoResult(elapsed: watch.elapsed, error: res.error);
+    }
+    final code = _googleCountryPattern.firstMatch(res.body)?.group(1);
+    return GoogleGeoResult(elapsed: watch.elapsed, countryCode: code);
+  }
+
+  final client = HttpClient()
+    ..connectionTimeout = timeout
+    ..findProxy = proxyPort == null
+        ? (_) => 'DIRECT'
+        : (_) => 'PROXY 127.0.0.1:$proxyPort';
+  try {
+    final request = await client.getUrl(target).timeout(timeout);
+    request.headers.set(HttpHeaders.userAgentHeader, 'Mozilla/5.0');
+    final response = await request.close().timeout(timeout);
+    final bytes = <int>[];
+    String? code;
+    await for (final chunk in response.timeout(timeout)) {
+      final room = 262144 - bytes.length;
+      if (room > 0) bytes.addAll(chunk.take(room));
+      code = _googleCountryPattern
+          .firstMatch(utf8.decode(bytes, allowMalformed: true))
+          ?.group(1);
+      if (code != null || bytes.length >= 262144) break;
+    }
+    return GoogleGeoResult(elapsed: watch.elapsed, countryCode: code);
+  } on Object catch (e) {
+    return GoogleGeoResult(elapsed: watch.elapsed, error: '$e');
+  } finally {
+    client.close(force: true);
+  }
+}
+
 class AntigravityCheckResult {
   const AntigravityCheckResult({
     required this.host,
@@ -144,6 +238,56 @@ Future<AntigravityCheckResult> _checkViaHttpProxy(
   required String? sourceAddress,
   required Duration timeout,
 }) async {
+  final res = await _fetchViaHttpProxy(
+    uri,
+    proxy,
+    sourceAddress: sourceAddress,
+    timeout: timeout,
+  );
+  if (res.proxyAuthFailed) {
+    return AntigravityCheckResult(
+      host: uri.host,
+      elapsed: res.elapsed,
+      statusCode: HttpStatus.proxyAuthenticationRequired,
+      proxyAuthFailed: true,
+    );
+  }
+  if (res.error != null) {
+    return AntigravityCheckResult(
+      host: uri.host,
+      elapsed: res.elapsed,
+      error: res.error,
+    );
+  }
+  return AntigravityCheckResult(
+    host: uri.host,
+    elapsed: res.elapsed,
+    statusCode: res.statusCode,
+    proxyAuthFailed: res.statusCode == HttpStatus.proxyAuthenticationRequired,
+    regionBlocked:
+        res.statusCode == 400 &&
+        res.body.toLowerCase().contains('user location is not supported'),
+  );
+}
+
+Future<
+  ({
+    Duration elapsed,
+    int? statusCode,
+    String body,
+    bool proxyAuthFailed,
+    String? error,
+  })
+>
+_fetchViaHttpProxy(
+  Uri uri,
+  AntigravityProxy proxy, {
+  required String? sourceAddress,
+  required Duration timeout,
+  int maxBytes = 65536,
+  String userAgent = 'HeaNetwork',
+  bool Function(List<int> buf)? stopOn,
+}) async {
   final watch = Stopwatch()..start();
   final deadline = DateTime.now().add(timeout);
   Duration remaining() {
@@ -177,7 +321,7 @@ Future<AntigravityCheckResult> _checkViaHttpProxy(
         'CONNECT ${uri.host}:$targetPort HTTP/1.1\r\n'
         'Host: ${uri.host}:$targetPort\r\n'
         '$authHeader'
-        'User-Agent: HeaNetwork\r\n\r\n',
+        'User-Agent: $userAgent\r\n\r\n',
       );
       var connectOffset = raw.write(connectBytes);
 
@@ -214,17 +358,20 @@ Future<AntigravityCheckResult> _checkViaHttpProxy(
       final head = await headerEnd.future.timeout(remaining());
       final proxyStatus = _parseStatusCode(head);
       if (proxyStatus == HttpStatus.proxyAuthenticationRequired) {
-        return AntigravityCheckResult(
-          host: uri.host,
+        return (
           elapsed: watch.elapsed,
           statusCode: proxyStatus,
+          body: '',
           proxyAuthFailed: true,
+          error: null,
         );
       }
       if (proxyStatus != HttpStatus.ok) {
-        return AntigravityCheckResult(
-          host: uri.host,
+        return (
           elapsed: watch.elapsed,
+          statusCode: null,
+          body: '',
+          proxyAuthFailed: false,
           error:
               'Proxy CONNECT returned HTTP ${proxyStatus ?? head.split('\r\n').first}',
         );
@@ -240,29 +387,43 @@ Future<AntigravityCheckResult> _checkViaHttpProxy(
       final getBytes = utf8.encode(
         'GET $pathWithQuery HTTP/1.1\r\n'
         'Host: ${uri.host}\r\n'
-        'User-Agent: HeaNetwork\r\n'
-        'Accept: application/json, text/plain\r\n'
+        'User-Agent: $userAgent\r\n'
+        'Accept: text/html, application/json, text/plain\r\n'
         'Connection: close\r\n\r\n',
       );
-      final responseBytes = await _exchangeHttp(tunnel, getBytes, remaining());
-      return _resultFromBytes(uri.host, watch.elapsed, responseBytes);
+      final responseBytes = await _exchangeHttp(
+        tunnel,
+        getBytes,
+        remaining(),
+        maxBytes: maxBytes,
+        stopOn: stopOn,
+      );
+      return _parseHttpBytes(watch.elapsed, responseBytes);
     }
 
     final getBytes = utf8.encode(
       'GET $uri HTTP/1.1\r\n'
       'Host: ${uri.host}\r\n'
       '$authHeader'
-      'User-Agent: HeaNetwork\r\n'
-      'Accept: application/json, text/plain\r\n'
+      'User-Agent: $userAgent\r\n'
+      'Accept: text/html, application/json, text/plain\r\n'
       'Proxy-Connection: close\r\n'
       'Connection: close\r\n\r\n',
     );
-    final responseBytes = await _exchangeHttp(raw, getBytes, remaining());
-    return _resultFromBytes(uri.host, watch.elapsed, responseBytes);
+    final responseBytes = await _exchangeHttp(
+      raw,
+      getBytes,
+      remaining(),
+      maxBytes: maxBytes,
+      stopOn: stopOn,
+    );
+    return _parseHttpBytes(watch.elapsed, responseBytes);
   } on Object catch (e) {
-    return AntigravityCheckResult(
-      host: uri.host,
+    return (
       elapsed: watch.elapsed,
+      statusCode: null,
+      body: '',
+      proxyAuthFailed: false,
       error: '$e',
     );
   } finally {
@@ -275,8 +436,10 @@ Future<AntigravityCheckResult> _checkViaHttpProxy(
 Future<List<int>> _exchangeHttp(
   RawSocket socket,
   List<int> requestBytes,
-  Duration timeout,
-) {
+  Duration timeout, {
+  int maxBytes = 65536,
+  bool Function(List<int> buf)? stopOn,
+}) {
   final done = Completer<List<int>>();
   final buf = <int>[];
   var writeOffset = socket.write(requestBytes);
@@ -298,9 +461,11 @@ Future<List<int>> _exchangeHttp(
       } else if (event == RawSocketEvent.read) {
         final chunk = socket.read();
         if (chunk != null) {
-          final room = 65536 - buf.length;
+          final room = maxBytes - buf.length;
           if (room > 0) buf.addAll(chunk.take(room));
-          if (buf.length >= 65536 || _isHttpResponseComplete(buf)) {
+          if (buf.length >= maxBytes ||
+              _isHttpResponseComplete(buf) ||
+              (stopOn != null && stopOn(buf))) {
             finish();
           }
         }
@@ -380,29 +545,32 @@ int? _parseStatusCode(String headers) {
   return parts.length >= 2 ? int.tryParse(parts[1]) : null;
 }
 
-AntigravityCheckResult _resultFromBytes(
-  String host,
+({
   Duration elapsed,
-  List<int> bytes,
-) {
+  int? statusCode,
+  String body,
+  bool proxyAuthFailed,
+  String? error,
+})
+_parseHttpBytes(Duration elapsed, List<int> bytes) {
   final end = _indexOfHeaderEnd(bytes);
   if (end < 0) {
-    return AntigravityCheckResult(
-      host: host,
+    return (
       elapsed: elapsed,
+      statusCode: null,
+      body: '',
+      proxyAuthFailed: false,
       error: 'Incomplete HTTP response',
     );
   }
   final head = latin1.decode(bytes.sublist(0, end));
   final status = _parseStatusCode(head);
-  final body =
-      utf8.decode(bytes.sublist(end + 4), allowMalformed: true).toLowerCase();
-  return AntigravityCheckResult(
-    host: host,
+  final body = utf8.decode(bytes.sublist(end + 4), allowMalformed: true);
+  return (
     elapsed: elapsed,
     statusCode: status,
+    body: body,
     proxyAuthFailed: status == HttpStatus.proxyAuthenticationRequired,
-    regionBlocked:
-        status == 400 && body.contains('user location is not supported'),
+    error: null,
   );
 }

@@ -585,6 +585,14 @@ class S {
       _t('Ошибка авторизации прокси (HTTP 407): проверьте логин и пароль', 'Proxy authentication failed (HTTP 407): check username and password');
   String get antigravityRegionBlocked =>
       _t('Сервер сообщает: регион не поддерживается', 'The server reports an unsupported location');
+  String antigravityGeoTitle(String code) => _t('Google GeoIP: $code', 'Google GeoIP: $code');
+  String get antigravityGeoTitleUnknown => _t('Google GeoIP', 'Google GeoIP');
+  String antigravityGeoSupported(String code, int ms) =>
+      _t('Google видит страну $code · $ms мс', 'Google sees country $code · $ms ms');
+  String antigravityGeoUnsupported(String code, int ms) =>
+      _t('Google считает этот IP как $code — регион не поддерживается · $ms мс', 'Google sees this IP as $code — unsupported region · $ms ms');
+  String get antigravityGeoUnknown =>
+      _t('Не удалось определить страну по Google', 'Could not determine Google country');
   String antigravityLatency(int ms) => _t('$ms мс', '$ms ms');
   String get antigravityClientNote => _t(
       'Сетевой режим не изменяет клиентскую проверку ineligible. При региональном отказе выберите прокси или сервер в поддерживаемой стране.',
