@@ -3,6 +3,12 @@
 Раздел версии публикуется как описание релиза и показывается в приложении
 в блоке «Что нового», поэтому здесь простой текст без оформления.
 
+## 1.0.26
+
+- В проверку соединения на вкладке «Antigravity» добавлено определение страны по собственной базе геолокации Google (Google GeoIP): теперь сразу видно, какую страну Google присваивает IP-адресу вашего HTTP-прокси или VPN-сервера, с предупреждением для неподдерживаемых регионов (например, когда зарубежный прокси в базе Google числится как RU).
+
+English: added Google GeoIP country detection to the "Antigravity" connection check — it now shows the country code Google's own geolocation assigns to your HTTP proxy or VPN egress IP and flags unsupported regions right away (for example, when a European proxy IP is classified as RU by Google).
+
 ## 1.0.25
 
 - Исправлено зацикливание проверки и подключений к выделенному HTTP-прокси на вкладке «Antigravity»: добавлен прямой обход адреса и порта прокси до этапа sniff, а проверка соединения на Windows теперь привязывается к физическому сетевому интерфейсу и сразу завершается по Content-Length/chunked без ожидания закрытия keep-alive сокета.
