@@ -3,6 +3,13 @@
 Раздел версии публикуется как описание релиза и показывается в приложении
 в блоке «Что нового», поэтому здесь простой текст без оформления.
 
+## 1.0.25
+
+- Исправлено зацикливание проверки и подключений к выделенному HTTP-прокси на вкладке «Antigravity»: добавлен прямой обход адреса и порта прокси до этапа sniff, а проверка соединения на Windows теперь привязывается к физическому сетевому интерфейсу и сразу завершается по Content-Length/chunked без ожидания закрытия keep-alive сокета.
+- Исправлен перехват DNS в автономном режиме HTTP-прокси Antigravity: включён strict_route по настройкам приложения (чтобы Windows DNS не утекал мимо туннеля) и добавлена маршрутизация всех DNS-запросов процессов Antigravity через dns-antigravity.
+
+English: fixed a self-loop when checking or connecting to the dedicated Antigravity HTTP proxy — added direct bypass rules for the proxy address/port before sniff, bound the Windows connection check to the default physical interface, and completed HTTP response reading immediately via Content-Length/chunked framing instead of waiting for keep-alive sockets to close. Also fixed DNS interception in standalone Antigravity proxy mode by honoring strict_route and routing all Antigravity process DNS queries through dns-antigravity.
+
 ## 1.0.24
 
 - Выделенный HTTP-прокси на вкладке «Antigravity» (Windows): введите прокси в формате user:pass@host:port (поддерживаются также http://, https:// и host:port), и трафик Antigravity будет автоматически направляться через него сразу при запуске HeaNetwork — даже когда основной VPN выключен.
