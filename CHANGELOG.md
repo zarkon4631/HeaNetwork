@@ -3,6 +3,13 @@
 Раздел версии публикуется как описание релиза и показывается в приложении
 в блоке «Что нового», поэтому здесь простой текст без оформления.
 
+## 1.0.27
+
+- На вкладке «Antigravity» добавлено обратимое исправление клиентской проверки региона по образцу Antigravity Unlocker: HeaNetwork находит Language Server и заменяет сигнатуру ineligible на inexigible без изменения размера исполняемого файла. Кнопка «Восстановить» возвращает исходное состояние, а файлы неизвестных версий без нужной сигнатуры не изменяются.
+- Перед исправлением приложение просит сохранить работу и закрывает Antigravity и Language Server. После обновления Antigravity можно повторить проверку и при необходимости снова применить исправление. Для доступа по-прежнему нужен HTTP-прокси или VPN-сервер с IP-адресом в поддерживаемой стране.
+
+English: added a reversible client-side region-check patch to the "Antigravity" tab, based on Antigravity Unlocker. HeaNetwork finds the Language Server and replaces the ineligible signature with inexigible without changing the executable size; Restore returns the exact original bytes, while unknown builds without the signature are left untouched. The app asks you to save your work and closes Antigravity and Language Server before patching. After an Antigravity update, check and patch again if needed. An HTTP proxy or VPN egress IP in a supported country is still required.
+
 ## 1.0.26
 
 - В проверку соединения на вкладке «Antigravity» добавлено определение страны по собственной базе геолокации Google (Google GeoIP): теперь сразу видно, какую страну Google присваивает IP-адресу вашего HTTP-прокси или VPN-сервера, с предупреждением для неподдерживаемых регионов (например, когда зарубежный прокси в базе Google числится как RU).
