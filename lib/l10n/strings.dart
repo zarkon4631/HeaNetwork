@@ -536,8 +536,8 @@ class S {
       'Shows a tab to route Antigravity through a dedicated HTTP proxy (even without VPN) or through the VPN');
   String get antigravityStatus => _t('Доступ к Antigravity', 'Antigravity access');
   String get antigravityStatusHint => _t(
-      'Через выделенный HTTP-прокси (даже без VPN) или текущий VPN-сервер, без изменения файлов Antigravity',
-      'Through a dedicated HTTP proxy (even without VPN) or your current VPN server, without modifying Antigravity files');
+      'Сетевой доступ через выделенный HTTP-прокси (даже без VPN) или текущий VPN-сервер',
+      'Network access through a dedicated HTTP proxy (even without VPN) or your current VPN server');
   String get antigravityRoutingActive => _t('Маршрутизация включена', 'Routing is active');
   String get antigravityProxyActive => _t('HTTP-прокси подключён', 'HTTP proxy is active');
   String get antigravityProxyConnecting => _t('Подключение HTTP-прокси…', 'Connecting HTTP proxy…');
@@ -594,9 +594,44 @@ class S {
   String get antigravityGeoUnknown =>
       _t('Не удалось определить страну по Google', 'Could not determine Google country');
   String antigravityLatency(int ms) => _t('$ms мс', '$ms ms');
+  String get antigravityClientTitle =>
+      _t('Клиентская проверка региона', 'Client-side region check');
+  String get antigravityClientHint => _t(
+      'Обратимое исправление Language Server по образцу Antigravity Unlocker. Сетевой прокси по-прежнему нужен для выхода в поддерживаемой стране.',
+      'A reversible Language Server patch based on Antigravity Unlocker. A network proxy is still needed for an egress IP in a supported country.');
+  String get antigravityClientChecking =>
+      _t('Проверка файлов клиента…', 'Inspecting client files…');
+  String get antigravityClientNotFound =>
+      _t('Antigravity не найден', 'Antigravity was not found');
+  String get antigravityClientNotFoundHint => _t(
+      'Установите или запустите Antigravity, затем повторите проверку.',
+      'Install or launch Antigravity, then run the check again.');
+  String get antigravityClientNeedsPatch =>
+      _t('Требуется исправление клиента', 'The client needs patching');
+  String get antigravityClientNeedsPatchHint => _t(
+      'Найдена клиентская проверка ineligible. Исправление заменит её сигнатуру без изменения размера файлов.',
+      'The client-side ineligible check was found. Patching replaces its signature without changing file sizes.');
+  String get antigravityClientPatched =>
+      _t('Клиентская проверка отключена', 'The client-side check is disabled');
+  String get antigravityClientPatchedHint => _t(
+      'Перезапустите Antigravity. После его обновления проверьте и при необходимости исправьте файлы снова.',
+      'Restart Antigravity. After an Antigravity update, check and patch the files again if needed.');
+  String get antigravityClientUnsupported =>
+      _t('Версия клиента не распознана', 'Unrecognised client version');
+  String get antigravityClientUnsupportedHint => _t(
+      'Сигнатура не найдена. Файлы не изменялись; неизвестные версии не исправляются.',
+      'The signature was not found. No files were changed; unknown versions are left alone.');
+  String get antigravityClientFailed =>
+      _t('Не удалось исправить клиент', 'Could not patch the client');
+  String get antigravityClientFix => _t('Исправить клиент', 'Patch client');
+  String get antigravityClientRestore => _t('Восстановить', 'Restore');
+  String get antigravityClientRefresh => _t('Проверить снова', 'Check again');
+  String get antigravityClientConfirm => _t(
+      'Сохраните несохранённую работу. Antigravity и Language Server будут закрыты перед изменением файлов. После завершения запустите Antigravity снова.',
+      'Save your work. Antigravity and Language Server will be closed before their files are changed. Launch Antigravity again afterwards.');
   String get antigravityClientNote => _t(
-      'Сетевой режим не изменяет клиентскую проверку ineligible. При региональном отказе выберите прокси или сервер в поддерживаемой стране.',
-      'Network mode does not change the client-side ineligible check. For a location error, choose a proxy or server in a supported country.');
+      'Для доступа нужны оба условия: исправленная клиентская проверка и IP-адрес в поддерживаемой стране.',
+      'Both are required: the client-side patch and an IP address in a supported country.');
 
   // ---- SSH client (Windows only, opt-in)
   String get sshFeatureTitle => _t('SSH-клиент (Терминал и SFTP)', 'SSH client (Terminal & SFTP)');

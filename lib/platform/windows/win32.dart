@@ -321,6 +321,23 @@ String? defaultRouteAddress() {
   });
 }
 
+// ---- file replacement ----------------------------------------------------
+
+final _moveFileEx = _kernel32.lookupFunction<
+    Int32 Function(Pointer<Utf16>, Pointer<Utf16>, Uint32),
+    int Function(Pointer<Utf16>, Pointer<Utf16>, int)>('MoveFileExW');
+final _getLastError = _kernel32
+    .lookupFunction<Uint32 Function(), int Function()>('GetLastError');
+
+/// Atomically replaces [destination] with [source] on the same volume.
+bool replaceFile(String source, String destination) => using((arena) {
+      final from = source.toNativeUtf16(allocator: arena);
+      final to = destination.toNativeUtf16(allocator: arena);
+      return _moveFileEx(from, to, 0x1 | 0x8) != 0;
+    });
+
+int lastError() => _getLastError();
+
 // ---- file description ----------------------------------------------------
 
 final _verInfoSize = _version.lookupFunction<

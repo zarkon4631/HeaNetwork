@@ -6,13 +6,16 @@ import 'package:provider/provider.dart';
 import '../core/config/config_builder.dart';
 import '../core/models/settings.dart';
 import '../core/services/antigravity_check.dart';
+import '../core/services/antigravity_patcher.dart';
 import '../l10n/strings.dart';
 import '../platform/windows/win32.dart' as win32;
 import '../state/app_state.dart';
 import 'widgets.dart';
 
 class AntigravityPage extends StatefulWidget {
-  const AntigravityPage({super.key});
+  const AntigravityPage({super.key, this.patcher});
+
+  final AntigravityPatcher? patcher;
 
   @override
   State<AntigravityPage> createState() => _AntigravityPageState();
@@ -20,13 +23,85 @@ class AntigravityPage extends StatefulWidget {
 
 class _AntigravityPageState extends State<AntigravityPage> {
   final _proxyController = TextEditingController();
+  late final _patcher = widget.patcher ?? AntigravityPatcher();
   bool _obscureProxy = true;
   bool _applying = false;
   bool _checking = false;
+  bool _clientBusy = true;
   String? _inputError;
+  String? _clientError;
   String _lastSynced = '';
   GoogleGeoResult? _geoResult;
   List<AntigravityCheckResult>? _results;
+  AntigravityClientReport? _clientReport;
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshClient();
+  }
+
+  Future<void> _refreshClient() async {
+    setState(() {
+      _clientBusy = true;
+      _clientError = null;
+    });
+    try {
+      final report = await _patcher.inspect();
+      if (!mounted) return;
+      setState(() => _clientReport = report);
+    } on Object catch (e) {
+      if (mounted) setState(() => _clientError = '$e');
+    } finally {
+      if (mounted) setState(() => _clientBusy = false);
+    }
+  }
+
+  Future<void> _changeClient(bool restore) async {
+    if (_clientBusy) return;
+    final s = S.of(context);
+    final action = restore
+        ? s.antigravityClientRestore
+        : s.antigravityClientFix;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        icon: const Icon(Icons.build_circle_outlined),
+        title: Text(action),
+        content: SizedBox(
+          width: 460,
+          child: Text(s.antigravityClientConfirm),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(s.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(action),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() {
+      _clientBusy = true;
+      _clientError = null;
+    });
+    try {
+      final report = await _patcher.apply(restore: restore);
+      if (!mounted) return;
+      setState(() {
+        _clientReport = report;
+        _clientError = report.firstError;
+      });
+    } on Object catch (e) {
+      if (mounted) setState(() => _clientError = '$e');
+    } finally {
+      if (mounted) setState(() => _clientBusy = false);
+    }
+  }
 
   @override
   void didChangeDependencies() {
@@ -267,6 +342,89 @@ class _AntigravityPageState extends State<AntigravityPage> {
                   color: scheme.tertiary,
                   text: s.antigravityTunHint,
                 ),
+            ],
+          ),
+          Section(
+            title: s.antigravityClientTitle,
+            subtitle: s.antigravityClientHint,
+            children: [
+              ListTile(
+                leading: _clientBusy
+                    ? const SizedBox.square(
+                        dimension: 22,
+                        child: CircularProgressIndicator(strokeWidth: 2.2),
+                      )
+                    : Icon(
+                        _clientReport?.isPatched == true
+                            ? Icons.verified_outlined
+                            : _clientReport?.hasOriginal == true
+                            ? Icons.build_circle_outlined
+                            : Icons.help_outline_rounded,
+                        color: _clientReport?.isPatched == true
+                            ? scheme.primary
+                            : _clientReport?.hasOriginal == true
+                            ? scheme.tertiary
+                            : scheme.onSurfaceVariant,
+                      ),
+                title: Text(
+                  _clientBusy && _clientReport == null
+                      ? s.antigravityClientChecking
+                      : _clientError != null
+                      ? s.antigravityClientFailed
+                      : _clientReport == null || !_clientReport!.found
+                      ? s.antigravityClientNotFound
+                      : _clientReport!.hasOriginal
+                      ? s.antigravityClientNeedsPatch
+                      : _clientReport!.isPatched
+                      ? s.antigravityClientPatched
+                      : s.antigravityClientUnsupported,
+                ),
+                subtitle: Text(
+                  _clientError ??
+                      (_clientReport == null
+                          ? s.antigravityClientChecking
+                          : !_clientReport!.found
+                          ? s.antigravityClientNotFoundHint
+                          : _clientReport!.isPatched
+                          ? s.antigravityClientPatchedHint
+                          : _clientReport!.hasOriginal
+                          ? s.antigravityClientNeedsPatchHint
+                          : s.antigravityClientUnsupportedHint),
+                  maxLines: 4,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: !_clientBusy &&
+                              _clientReport?.hasOriginal == true
+                          ? () => _changeClient(false)
+                          : null,
+                      icon: const Icon(Icons.build_outlined, size: 18),
+                      label: Text(s.antigravityClientFix),
+                    ),
+                    if (_clientReport?.hasPatched == true)
+                      OutlinedButton.icon(
+                        onPressed: _clientBusy
+                            ? null
+                            : () => _changeClient(true),
+                        icon: const Icon(Icons.undo_rounded, size: 18),
+                        label: Text(s.antigravityClientRestore),
+                      ),
+                    IconButton(
+                      tooltip: s.antigravityClientRefresh,
+                      onPressed: _clientBusy ? null : _refreshClient,
+                      icon: const Icon(Icons.refresh_rounded),
+                    ),
+                  ],
+                ),
+              ),
             ],
           ),
           Section(

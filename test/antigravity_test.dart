@@ -8,10 +8,12 @@ import 'package:heanetwork/core/config/config_builder.dart';
 import 'package:heanetwork/core/models/settings.dart';
 import 'package:heanetwork/core/parsers/import_parser.dart';
 import 'package:heanetwork/core/services/antigravity_check.dart';
+import 'package:heanetwork/core/services/antigravity_patcher.dart';
 import 'package:heanetwork/core/services/core_controller.dart';
 import 'package:heanetwork/platform/windows/elevation.dart';
 import 'package:heanetwork/platform/windows/system_proxy.dart';
 import 'package:heanetwork/state/app_state.dart';
+import 'package:heanetwork/ui/antigravity_page.dart';
 import 'package:heanetwork/ui/shell.dart';
 
 import 'fixtures.dart';
@@ -226,6 +228,92 @@ void main() {
     );
   });
 
+  group('Antigravity client patch', () {
+    late Directory install;
+    late File binary;
+    late AntigravityPatcher patcher;
+    late int stops;
+
+    setUp(() {
+      install = Directory.systemTemp.createTempSync('hea_ag_patch_');
+      addTearDown(() => install.deleteSync(recursive: true));
+      binary = File(
+        '${install.path}${Platform.pathSeparator}resources${Platform.pathSeparator}bin${Platform.pathSeparator}language_server.exe',
+      )..createSync(recursive: true);
+      stops = 0;
+      patcher = AntigravityPatcher(
+        environment: const {},
+        runningExecutables: () => const [],
+        stopProcesses: () async => stops++,
+      );
+    });
+
+    test('patches without changing size and restores the exact bytes', () async {
+      final original = ascii.encode(
+        'MZ-prefix-ineligible-and-ineligible_tiers-suffix',
+      );
+      binary.writeAsBytesSync(original);
+
+      final before = await patcher.inspect(installRoots: [install.path]);
+      expect(before.hasOriginal, isTrue);
+      expect(before.files.single.occurrences, 2);
+
+      final patched = await patcher.apply(installRoots: [install.path]);
+      expect(patched.isPatched, isTrue);
+      expect(patched.changedFiles, 1);
+      expect(stops, 1);
+      expect(binary.lengthSync(), original.length);
+      expect(
+        binary.readAsBytesSync(),
+        ascii.encode('MZ-prefix-inexigible-and-inexigible_tiers-suffix'),
+      );
+      expect(binary.parent.listSync().whereType<File>(), hasLength(1));
+
+      final again = await patcher.apply(installRoots: [install.path]);
+      expect(again.changedFiles, 0);
+      expect(stops, 1);
+
+      final restored = await patcher.apply(
+        restore: true,
+        installRoots: [install.path],
+      );
+      expect(restored.hasOriginal, isTrue);
+      expect(restored.changedFiles, 1);
+      expect(stops, 2);
+      expect(binary.readAsBytesSync(), original);
+    });
+
+    test('leaves an unknown build untouched', () async {
+      final unknown = ascii.encode('MZ-a-new-build-without-the-field');
+      binary.writeAsBytesSync(unknown);
+
+      final report = await patcher.inspect(installRoots: [install.path]);
+      expect(report.files.single.state, AntigravityBinaryState.unsupported);
+
+      final result = await patcher.apply(installRoots: [install.path]);
+      expect(result.changedFiles, 0);
+      expect(stops, 0);
+      expect(binary.readAsBytesSync(), unknown);
+    });
+
+    test('finds a running custom install and both bundled binaries', () async {
+      binary.writeAsBytesSync(ascii.encode('ineligible'));
+      final extension = File(
+        '${install.path}${Platform.pathSeparator}resources${Platform.pathSeparator}app${Platform.pathSeparator}extensions${Platform.pathSeparator}antigravity${Platform.pathSeparator}bin${Platform.pathSeparator}language_server_windows_x64.exe',
+      )..createSync(recursive: true);
+      extension.writeAsBytesSync(ascii.encode('ineligible'));
+      final custom = AntigravityPatcher(
+        environment: const {},
+        runningExecutables: () => [binary.path],
+        stopProcesses: () async {},
+      );
+
+      final report = await custom.inspect(installRoots: [install.path]);
+      expect(report.files, hasLength(2));
+      expect(report.hasOriginal, isTrue);
+    });
+  });
+
   group('Antigravity interface', () {
     testWidgets('the opt-in shows the tab and opens its page', (tester) async {
       tester.view.physicalSize = const Size(1200, 800);
@@ -251,6 +339,61 @@ void main() {
       await tester.pump();
       expect(find.text('Antigravity'), findsNothing);
       expect(find.text('Главная'), findsWidgets);
+    });
+
+    testWidgets('the client patch button fixes the binary and updates status', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1200, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final install = Directory.systemTemp.createTempSync('hea_ag_patch_ui_');
+      addTearDown(() => install.deleteSync(recursive: true));
+      final binary = File(
+        '${install.path}${Platform.pathSeparator}resources${Platform.pathSeparator}bin${Platform.pathSeparator}language_server.exe',
+      )..createSync(recursive: true);
+      binary.writeAsBytesSync(ascii.encode('MZ-ineligible'));
+      var stops = 0;
+      final patcher = AntigravityPatcher(
+        environment: const {},
+        runningExecutables: () => [binary.path],
+        stopProcesses: () async => stops++,
+      );
+      final state = makeState()..settings.locale = 'ru';
+
+      Future<void> pumpUntil(String text) async {
+        for (var i = 0; i < 40; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 15)),
+          );
+          await tester.pump();
+          if (find.text(text).evaluate().isNotEmpty) return;
+        }
+      }
+
+      await tester.pumpWidget(
+        HeaApp(state: state, home: AntigravityPage(patcher: patcher)),
+      );
+      await pumpUntil('Требуется исправление клиента');
+      expect(find.text('Требуется исправление клиента'), findsOneWidget);
+
+      final fix = find.text('Исправить клиент');
+      await tester.ensureVisible(fix);
+      await tester.tap(fix);
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'Сохраните несохранённую работу. Antigravity и Language Server будут закрыты перед изменением файлов. После завершения запустите Antigravity снова.',
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(fix.last);
+      await pumpUntil('Клиентская проверка отключена');
+
+      expect(stops, 1);
+      expect(binary.readAsBytesSync(), ascii.encode('MZ-inexigible'));
+      expect(find.text('Клиентская проверка отключена'), findsOneWidget);
+      expect(find.text('Восстановить'), findsOneWidget);
     });
 
     testWidgets('the setting is next to SSH and persists', (tester) async {
