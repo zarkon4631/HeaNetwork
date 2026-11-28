@@ -464,6 +464,7 @@ void main() {
         clashSecret: 's',
         elevated: true,
         corePath: core.path,
+        appPath: r'C:\Program Files\HeaNetwork\heanetwork.exe',
         ruleSets: const {},
       );
       final proxy = AntigravityProxy.tryParse(sample)!;
@@ -497,10 +498,26 @@ void main() {
       expect((standalone['route'] as Map)['final'], tagDirect);
       expect(
         ((standalone['inbounds'] as List).first as Map)['strict_route'],
-        isFalse,
+        settings.strictRoute,
       );
+      final standaloneRules = rulesOf(standalone, 'route');
+      final sniffIdx = standaloneRules.indexWhere((r) => r['action'] == 'sniff');
+      final bypassIpIdx = standaloneRules.indexWhere(
+        (r) =>
+            (r['ip_cidr'] as List?)?.contains('111.11.123.11/32') == true &&
+            r['outbound'] == tagDirect,
+      );
+      final bypassAppIdx = standaloneRules.indexWhere(
+        (r) =>
+            (r['process_path'] as List?)?.contains(env.appPath) == true &&
+            r['outbound'] == tagDirect,
+      );
+      expect(bypassIpIdx, greaterThanOrEqualTo(0));
+      expect(bypassAppIdx, greaterThanOrEqualTo(0));
+      expect(bypassIpIdx, lessThan(sniffIdx));
+      expect(bypassAppIdx, lessThan(sniffIdx));
       expect(
-        rulesOf(standalone, 'route').any(
+        standaloneRules.any(
           (r) => r['outbound'] == tagAntigravityProxy && hasDomain(r),
         ),
         isTrue,
@@ -597,6 +614,34 @@ void main() {
       );
       expect(bad.reachable, isFalse);
       expect(bad.proxyAuthFailed, isTrue);
+    });
+
+    test('completes promptly when proxy keeps TCP socket open after body', () async {
+      final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close());
+      server.listen((client) async {
+        await client.first;
+        const body = '{"error":"User location is not supported"}';
+        client.write(
+          'HTTP/1.1 400 Bad Request\r\n'
+          'Content-Length: ${body.length}\r\n'
+          'Connection: keep-alive\r\n\r\n'
+          '$body',
+        );
+        await client.flush();
+        // Deliberately keep the socket open; the check must not wait for EOF.
+        await Future<void>.delayed(const Duration(seconds: 5));
+        client.destroy();
+      });
+
+      final res = await checkAntigravity(
+        Uri.parse('http://antigravity.invalid/'),
+        httpProxy: AntigravityProxy(host: '127.0.0.1', port: server.port),
+        timeout: const Duration(seconds: 3),
+      );
+      expect(res.statusCode, 400);
+      expect(res.regionBlocked, isTrue);
+      expect(res.elapsed, lessThan(const Duration(seconds: 1)));
     });
 
     test('auto-starts on init without VPN and stays independent of VPN toggle', () async {

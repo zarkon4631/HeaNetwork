@@ -237,6 +237,7 @@ mixin AppStateConnection on AppStateBase {
           elevated: elevated,
           corePath: paths.corePath,
           xrayPath: paths.xrayPath,
+          appPath: isWindows && Platform.isWindows ? Platform.resolvedExecutable : null,
           xrayPort: xrayPort,
           mixedPort: mixedPort,
           ruleSets: plainRouting ? const {} : ruleSets,
@@ -666,6 +667,7 @@ mixin AppStateConnection on AppStateBase {
           clashSecret: clashSecret,
           elevated: elevated,
           corePath: paths.corePath,
+          appPath: isWindows && Platform.isWindows ? Platform.resolvedExecutable : null,
         ),
       );
 

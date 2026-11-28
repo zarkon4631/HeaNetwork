@@ -28,10 +28,16 @@ Future<AntigravityCheckResult> checkAntigravity(
   Uri uri, {
   int? proxyPort,
   AntigravityProxy? httpProxy,
+  String? sourceAddress,
   Duration timeout = const Duration(seconds: 10),
 }) async {
   if (httpProxy != null) {
-    return _checkViaHttpProxy(uri, httpProxy, timeout: timeout);
+    return _checkViaHttpProxy(
+      uri,
+      httpProxy,
+      sourceAddress: sourceAddress,
+      timeout: timeout,
+    );
   }
   final client = HttpClient()
     ..connectionTimeout = timeout
@@ -73,12 +79,69 @@ Future<AntigravityCheckResult> checkAntigravity(
   }
 }
 
+bool _cannotBind(SocketException e) =>
+    e.osError?.errorCode == 10049 || e.osError?.errorCode == 99;
+
+Future<RawSocket> _connectProxySocket(
+  AntigravityProxy proxy, {
+  required String? sourceAddress,
+  required Duration timeout,
+}) async {
+  final parsed = InternetAddress.tryParse(proxy.host);
+  InternetAddress? target = parsed;
+  if (target == null) {
+    try {
+      final found = await InternetAddress.lookup(proxy.host).timeout(timeout);
+      target =
+          found.where((a) => a.type == InternetAddressType.IPv4).firstOrNull ??
+          found.firstOrNull;
+    } on Object {
+      target = null;
+    }
+  }
+  final useSource =
+      sourceAddress != null &&
+      target != null &&
+      target.type == InternetAddressType.IPv4 &&
+      !target.isLoopback;
+
+  Future<RawSocket> open(Object host, String? from) async {
+    if (proxy.tls) {
+      final raw = await RawSocket.connect(
+        host,
+        proxy.port,
+        sourceAddress: from,
+        timeout: timeout,
+      );
+      return RawSecureSocket.secure(raw, host: proxy.host).timeout(timeout);
+    }
+    return RawSocket.connect(
+      host,
+      proxy.port,
+      sourceAddress: from,
+      timeout: timeout,
+    );
+  }
+
+  final connectHost = target ?? proxy.host;
+  if (!useSource) return open(connectHost, null);
+  try {
+    return await open(connectHost, sourceAddress);
+  } on SocketException catch (e) {
+    if (!_cannotBind(e)) rethrow;
+    return open(connectHost, null);
+  }
+}
+
 /// Probes [uri] directly through [proxy] using explicit HTTP/HTTPS CONNECT
 /// with preemptive Basic auth. Avoids `HttpClient`'s infinite 407 retry loop
-/// on bad proxy credentials and supports `https://` proxies as well.
+/// on bad proxy credentials, binds [sourceAddress] when provided so an active
+/// WinTUN adapter cannot capture and self-loop the probe, and supports
+/// `https://` proxies as well.
 Future<AntigravityCheckResult> _checkViaHttpProxy(
   Uri uri,
   AntigravityProxy proxy, {
+  required String? sourceAddress,
   required Duration timeout,
 }) async {
   final watch = Stopwatch()..start();
@@ -92,17 +155,11 @@ Future<AntigravityCheckResult> _checkViaHttpProxy(
   RawSecureSocket? tunnel;
   StreamSubscription<RawSocketEvent>? sub;
   try {
-    raw = proxy.tls
-        ? await RawSecureSocket.connect(
-            proxy.host,
-            proxy.port,
-            timeout: remaining(),
-          )
-        : await RawSocket.connect(
-            proxy.host,
-            proxy.port,
-            timeout: remaining(),
-          );
+    raw = await _connectProxySocket(
+      proxy,
+      sourceAddress: sourceAddress,
+      timeout: remaining(),
+    );
 
     final authHeader =
         proxy.username.isEmpty && proxy.password.isEmpty
@@ -116,18 +173,24 @@ Future<AntigravityCheckResult> _checkViaHttpProxy(
     final pathWithQuery = uri.hasQuery ? '$path?${uri.query}' : path;
 
     if (uri.scheme == 'https') {
-      final connectReq =
-          'CONNECT ${uri.host}:$targetPort HTTP/1.1\r\n'
-          'Host: ${uri.host}:$targetPort\r\n'
-          '$authHeader'
-          'User-Agent: HeaNetwork\r\n\r\n';
-      _writeAll(raw, utf8.encode(connectReq));
+      final connectBytes = utf8.encode(
+        'CONNECT ${uri.host}:$targetPort HTTP/1.1\r\n'
+        'Host: ${uri.host}:$targetPort\r\n'
+        '$authHeader'
+        'User-Agent: HeaNetwork\r\n\r\n',
+      );
+      var connectOffset = raw.write(connectBytes);
 
       final headerEnd = Completer<String>();
       final buf = <int>[];
       sub = raw.listen(
         (event) {
-          if (event == RawSocketEvent.read) {
+          if (event == RawSocketEvent.write &&
+              connectOffset < connectBytes.length) {
+            final n = raw!.write(connectBytes, connectOffset);
+            if (n > 0) connectOffset += n;
+            if (connectOffset < connectBytes.length) raw.writeEventsEnabled = true;
+          } else if (event == RawSocketEvent.read) {
             final chunk = raw!.read();
             if (chunk != null) buf.addAll(chunk);
             final end = _indexOfHeaderEnd(buf);
@@ -146,6 +209,7 @@ Future<AntigravityCheckResult> _checkViaHttpProxy(
           if (!headerEnd.isCompleted) headerEnd.completeError(e);
         },
       );
+      if (connectOffset < connectBytes.length) raw.writeEventsEnabled = true;
 
       final head = await headerEnd.future.timeout(remaining());
       final proxyStatus = _parseStatusCode(head);
@@ -161,7 +225,8 @@ Future<AntigravityCheckResult> _checkViaHttpProxy(
         return AntigravityCheckResult(
           host: uri.host,
           elapsed: watch.elapsed,
-          error: 'Proxy CONNECT returned HTTP ${proxyStatus ?? head.split('\r\n').first}',
+          error:
+              'Proxy CONNECT returned HTTP ${proxyStatus ?? head.split('\r\n').first}',
         );
       }
 
@@ -172,27 +237,27 @@ Future<AntigravityCheckResult> _checkViaHttpProxy(
       ).timeout(remaining());
       sub = null; // Owned by [tunnel] now.
 
-      final getReq =
-          'GET $pathWithQuery HTTP/1.1\r\n'
-          'Host: ${uri.host}\r\n'
-          'User-Agent: HeaNetwork\r\n'
-          'Accept: application/json, text/plain\r\n'
-          'Connection: close\r\n\r\n';
-      _writeAll(tunnel, utf8.encode(getReq));
-      final responseBytes = await _readHttpResponse(tunnel, remaining());
+      final getBytes = utf8.encode(
+        'GET $pathWithQuery HTTP/1.1\r\n'
+        'Host: ${uri.host}\r\n'
+        'User-Agent: HeaNetwork\r\n'
+        'Accept: application/json, text/plain\r\n'
+        'Connection: close\r\n\r\n',
+      );
+      final responseBytes = await _exchangeHttp(tunnel, getBytes, remaining());
       return _resultFromBytes(uri.host, watch.elapsed, responseBytes);
     }
 
-    final getReq =
-        'GET $uri HTTP/1.1\r\n'
-        'Host: ${uri.host}\r\n'
-        '$authHeader'
-        'User-Agent: HeaNetwork\r\n'
-        'Accept: application/json, text/plain\r\n'
-        'Proxy-Connection: close\r\n'
-        'Connection: close\r\n\r\n';
-    _writeAll(raw, utf8.encode(getReq));
-    final responseBytes = await _readHttpResponse(raw, remaining());
+    final getBytes = utf8.encode(
+      'GET $uri HTTP/1.1\r\n'
+      'Host: ${uri.host}\r\n'
+      '$authHeader'
+      'User-Agent: HeaNetwork\r\n'
+      'Accept: application/json, text/plain\r\n'
+      'Proxy-Connection: close\r\n'
+      'Connection: close\r\n\r\n',
+    );
+    final responseBytes = await _exchangeHttp(raw, getBytes, remaining());
     return _resultFromBytes(uri.host, watch.elapsed, responseBytes);
   } on Object catch (e) {
     return AntigravityCheckResult(
@@ -207,37 +272,41 @@ Future<AntigravityCheckResult> _checkViaHttpProxy(
   }
 }
 
-void _writeAll(RawSocket socket, List<int> bytes) {
-  var offset = 0;
-  while (offset < bytes.length) {
-    final written = socket.write(bytes, offset);
-    if (written <= 0) break;
-    offset += written;
-  }
-}
-
-Future<List<int>> _readHttpResponse(RawSocket socket, Duration timeout) {
+Future<List<int>> _exchangeHttp(
+  RawSocket socket,
+  List<int> requestBytes,
+  Duration timeout,
+) {
   final done = Completer<List<int>>();
   final buf = <int>[];
+  var writeOffset = socket.write(requestBytes);
   late StreamSubscription<RawSocketEvent> sub;
+
+  void finish() {
+    if (!done.isCompleted) {
+      sub.cancel();
+      done.complete(buf);
+    }
+  }
+
   sub = socket.listen(
     (event) {
-      if (event == RawSocketEvent.read) {
+      if (event == RawSocketEvent.write && writeOffset < requestBytes.length) {
+        final n = socket.write(requestBytes, writeOffset);
+        if (n > 0) writeOffset += n;
+        if (writeOffset < requestBytes.length) socket.writeEventsEnabled = true;
+      } else if (event == RawSocketEvent.read) {
         final chunk = socket.read();
         if (chunk != null) {
           final room = 65536 - buf.length;
           if (room > 0) buf.addAll(chunk.take(room));
-          if (buf.length >= 65536 && !done.isCompleted) {
-            sub.cancel();
-            done.complete(buf);
+          if (buf.length >= 65536 || _isHttpResponseComplete(buf)) {
+            finish();
           }
         }
       } else if (event == RawSocketEvent.readClosed ||
           event == RawSocketEvent.closed) {
-        if (!done.isCompleted) {
-          sub.cancel();
-          done.complete(buf);
-        }
+        finish();
       }
     },
     onError: (Object e) {
@@ -247,6 +316,8 @@ Future<List<int>> _readHttpResponse(RawSocket socket, Duration timeout) {
       }
     },
   );
+  if (writeOffset < requestBytes.length) socket.writeEventsEnabled = true;
+
   return done.future.timeout(
     timeout,
     onTimeout: () {
@@ -255,6 +326,40 @@ Future<List<int>> _readHttpResponse(RawSocket socket, Duration timeout) {
       throw TimeoutException('HTTP response timed out', timeout);
     },
   );
+}
+
+/// True once [buf] holds a complete HTTP response according to status code,
+/// `Content-Length`, or chunked transfer terminator, so we do not wait for
+/// keep-alive proxies or servers to close the TCP socket.
+bool _isHttpResponseComplete(List<int> buf) {
+  final end = _indexOfHeaderEnd(buf);
+  if (end < 0) return false;
+  final head = latin1.decode(buf.sublist(0, end));
+  final status = _parseStatusCode(head);
+  if (status == HttpStatus.noContent ||
+      status == HttpStatus.notModified ||
+      (status != null && status >= 100 && status < 200)) {
+    return true;
+  }
+  final bodyStart = end + 4;
+  final bodyLen = buf.length - bodyStart;
+  for (final line in head.split('\r\n').skip(1)) {
+    final sep = line.indexOf(':');
+    if (sep <= 0) continue;
+    final name = line.substring(0, sep).trim().toLowerCase();
+    final value = line.substring(sep + 1).trim().toLowerCase();
+    if (name == 'content-length') {
+      final expected = int.tryParse(value);
+      if (expected != null && bodyLen >= expected) return true;
+    } else if (name == 'transfer-encoding' && value.contains('chunked')) {
+      final bodyText = latin1.decode(buf.sublist(bodyStart));
+      if (bodyText.endsWith('0\r\n\r\n') ||
+          bodyText.contains('\r\n0\r\n\r\n')) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 int _indexOfHeaderEnd(List<int> buf) {

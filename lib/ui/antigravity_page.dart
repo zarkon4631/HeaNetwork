@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -5,6 +7,7 @@ import '../core/config/config_builder.dart';
 import '../core/models/settings.dart';
 import '../core/services/antigravity_check.dart';
 import '../l10n/strings.dart';
+import '../platform/windows/win32.dart' as win32;
 import '../state/app_state.dart';
 import 'widgets.dart';
 
@@ -116,12 +119,17 @@ class _AntigravityPageState extends State<AntigravityPage> {
       _checking = true;
       _results = null;
     });
+    final source =
+        proxy != null && state.isWindows && Platform.isWindows
+            ? win32.defaultRouteAddress()
+            : null;
     final results = await Future.wait([
       for (final domain in antigravityDomains)
         checkAntigravity(
           Uri.https(domain, '/'),
           httpProxy: proxy,
           proxyPort: proxy == null ? port : null,
+          sourceAddress: source,
         ),
     ]);
     if (!mounted) return;

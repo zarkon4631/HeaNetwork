@@ -19,6 +19,7 @@ class BuildEnv {
     this.elevated = false,
     this.corePath,
     this.xrayPath,
+    this.appPath,
     this.xrayPort,
     this.mixedPort,
     this.ruleSets,
@@ -47,6 +48,10 @@ class BuildEnv {
   /// Xray-core, for a server only it can reach: its own traffic must not
   /// come back into the tunnel.
   final String? xrayPath;
+
+  /// Path of the app executable itself (Windows), used to keep direct proxy
+  /// probes from being sniffed and looped back into the tunnel.
+  final String? appPath;
 
   /// The local SOCKS port Xray-core takes the core's traffic on.
   final int? xrayPort;
@@ -91,6 +96,35 @@ Map<String, dynamic> _antigravityDnsServer(String remoteDns) {
     server['domain_resolver'] = tagDnsDirect;
   }
   return server;
+}
+
+/// Route rules placed BEFORE `sniff` so connections to the Antigravity HTTP
+/// proxy itself (such as HeaNetwork's own connection check sending
+/// `CONNECT cloudcode-pa.googleapis.com:443`) are never sniffed and looped
+/// back into `antigravity-proxy` or the main VPN.
+List<Map<String, dynamic>> _antigravityProxyBypassRules(
+  AntigravityProxy proxy,
+  BuildEnv env,
+) {
+  final addr = InternetAddress.tryParse(proxy.host);
+  return [
+    if (addr != null)
+      {
+        'ip_cidr': [
+          '${proxy.host}/${addr.type == InternetAddressType.IPv6 ? 128 : 32}',
+        ],
+        'port': [proxy.port],
+        'action': 'route',
+        'outbound': tagDirect,
+      },
+    if (env.platform == CorePlatform.windows && env.appPath != null)
+      {
+        'process_path': [env.appPath],
+        'port': [proxy.port],
+        'action': 'route',
+        'outbound': tagDirect,
+      },
+  ];
 }
 
 const ruleSetRuSite = 'geosite-category-ru';
@@ -533,6 +567,8 @@ class _Plan {
           'action': 'route',
           'outbound': tagDirect,
         },
+      if (antigravityProxy != null)
+        ..._antigravityProxyBypassRules(antigravityProxy!, env),
       {'action': 'sniff'},
       {
         'type': 'logical',
@@ -692,10 +728,16 @@ class _Plan {
     }
 
     if (antigravity) {
+      final server = antigravityUsesProxy ? tagDnsAntigravity : tagDnsRemote;
+      rules.add({
+        'process_path_regex': [antigravityProcessPattern],
+        'action': 'route',
+        'server': server,
+      });
       rules.add({
         'domain': antigravityDomains,
         'action': 'route',
-        'server': antigravityUsesProxy ? tagDnsAntigravity : tagDnsRemote,
+        'server': server,
       });
     }
 
@@ -781,6 +823,11 @@ Map<String, dynamic> buildAntigravityProxyConfig({
       ],
       'rules': [
         {
+          'process_path_regex': [antigravityProcessPattern],
+          'action': 'route',
+          'server': tagDnsAntigravity,
+        },
+        {
           'domain': antigravityDomains,
           'action': 'route',
           'server': tagDnsAntigravity,
@@ -795,7 +842,7 @@ Map<String, dynamic> buildAntigravityProxyConfig({
         'tag': 'tun-in',
         'address': [tunAddress4, 'fdfe:dcba:9877::1/126'],
         'auto_route': true,
-        'strict_route': false,
+        'strict_route': settings.strictRoute,
         'stack': settings.tunStack,
         if (settings.tunMtu > 0) 'mtu': settings.tunMtu,
       },
@@ -806,6 +853,7 @@ Map<String, dynamic> buildAntigravityProxyConfig({
     ],
     'route': {
       'rules': [
+        ..._antigravityProxyBypassRules(proxy, env),
         {'action': 'sniff'},
         {
           'type': 'logical',
