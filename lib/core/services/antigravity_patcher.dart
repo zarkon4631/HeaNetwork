@@ -123,7 +123,11 @@ class AntigravityPatcher {
     final tail = <int>[];
     final raf = await file.open();
     try {
-      final buf = Uint8List(_chunkSize);
+      final len = await raf.length();
+      if (len < _originalField.length) {
+        return _reportCounts(file.path, original: 0, patched: 0);
+      }
+      final buf = Uint8List(len < _chunkSize ? len : _chunkSize);
       while (true) {
         final n = await raf.readInto(buf);
         if (n == 0) break;
@@ -175,8 +179,9 @@ class AntigravityPatcher {
     final raf = await file.open();
     RandomAccessFile? out;
     try {
+      final len = await raf.length();
       out = await temp.open(mode: FileMode.write);
-      final buf = Uint8List(_chunkSize);
+      final buf = Uint8List(len == 0 ? 1 : (len < _chunkSize ? len : _chunkSize));
       var carry = Uint8List(0);
       while (true) {
         final n = await raf.readInto(buf);

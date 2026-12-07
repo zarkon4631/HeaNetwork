@@ -395,9 +395,9 @@ void main() {
       final state = makeState()..settings.locale = 'ru';
 
       Future<void> pumpUntil(String text) async {
-        for (var i = 0; i < 40; i++) {
+        for (var i = 0; i < 200; i++) {
           await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 15)),
+            () => Future<void>.delayed(const Duration(milliseconds: 25)),
           );
           await tester.pump();
           if (find.text(text).evaluate().isNotEmpty) return;

@@ -435,8 +435,6 @@ class HeaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         return IpPrefix(InetAddress.getByName(address()), prefix())
     }
 
-    override fun useProcFS(): Boolean = Build.VERSION.SDK_INT < 29
-
     override fun findConnectionOwner(
         ipProtocol: Int,
         sourceAddress: String?,
