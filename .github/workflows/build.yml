@@ -172,7 +172,7 @@ jobs:
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: 17
+          java-version: 21
 
       # Linked into the SDK so Gradle finds it instead of downloading a
       # second copy (which does not fit on the runner next to the Go caches).
