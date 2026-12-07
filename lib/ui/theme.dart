@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// The two ends of the brand gradient (also used by the app icon).
 const brandBlue = Color(0xFF3B82F6);

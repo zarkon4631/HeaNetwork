@@ -209,6 +209,20 @@ abstract class AppStateBase extends ChangeNotifier {
   /// Tears down active SSH sessions and watchers; the SSH facet implements it.
   void disposeSsh();
 
+  /// Whether the app window is currently visible to the user (false while
+  /// hidden in the Windows tray or minimized). Pausing tickers, animations
+  /// and UI polling while hidden avoids background CPU and GPU memory growth.
+  final windowVisible = ValueNotifier<bool>(true);
+
+  void setWindowVisible(bool visible) {
+    if (_disposed || windowVisible.value == visible) return;
+    windowVisible.value = visible;
+    onWindowVisibilityChanged(visible);
+  }
+
+  /// Called when the window is hidden/minimized or shown/restored.
+  void onWindowVisibilityChanged(bool visible);
+
   /// The actual mixed SOCKS5/HTTP port the running core bound to, if connected.
   int? get activeMixedPort;
 
@@ -456,6 +470,7 @@ abstract class AppStateBase extends ChangeNotifier {
     core.removeListener(onCoreChanged);
     disposeConnection();
     disposeSsh();
+    windowVisible.dispose();
     updater.close();
     super.dispose();
   }

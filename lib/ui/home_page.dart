@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../core/models/settings.dart';
@@ -233,7 +234,7 @@ class ConnectPanel extends StatelessWidget {
                     ),
                   ),
                   if (state.isConnected && state.connectedSince != null)
-                    _Elapsed(since: state.connectedSince!)
+                    _Elapsed(since: state.connectedSince!, visible: state.windowVisible)
                   else if (state.canCancel)
                     // Setting up a connection can take a while; nobody
                     // should have to sit it out.
@@ -776,25 +777,52 @@ class _RingPainter extends CustomPainter {
 }
 
 class _Elapsed extends StatefulWidget {
-  const _Elapsed({required this.since});
+  const _Elapsed({required this.since, required this.visible});
   final DateTime since;
+  final ValueListenable<bool> visible;
 
   @override
   State<_Elapsed> createState() => _ElapsedState();
 }
 
 class _ElapsedState extends State<_Elapsed> {
-  late final Timer _timer;
+  Timer? _timer;
+
+  void _sync() {
+    if (widget.visible.value) {
+      _timer ??= Timer.periodic(const Duration(seconds: 1), (_) => setState(() {}));
+    } else {
+      _timer?.cancel();
+      _timer = null;
+    }
+  }
+
+  void _onVisibility() {
+    _sync();
+    if (widget.visible.value && mounted) setState(() {});
+  }
 
   @override
   void initState() {
     super.initState();
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) => setState(() {}));
+    widget.visible.addListener(_onVisibility);
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(_Elapsed old) {
+    super.didUpdateWidget(old);
+    if (old.visible != widget.visible) {
+      old.visible.removeListener(_onVisibility);
+      widget.visible.addListener(_onVisibility);
+      _sync();
+    }
   }
 
   @override
   void dispose() {
-    _timer.cancel();
+    widget.visible.removeListener(_onVisibility);
+    _timer?.cancel();
     super.dispose();
   }
 

@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:heanetwork/app.dart';
 import 'package:heanetwork/core/config/config_builder.dart';
@@ -311,6 +311,39 @@ void main() {
       final report = await custom.inspect(installRoots: [install.path]);
       expect(report.files, hasLength(2));
       expect(report.hasOriginal, isTrue);
+    });
+
+    test('streams across the 1 MiB chunk boundary without corrupting bytes', () async {
+      // Place "ineligible" right across the 1 MiB boundary (offset 1048572..1048581).
+      const boundary = 1024 * 1024;
+      final marker = ascii.encode('ineligible');
+      final data = List<int>.filled(boundary + 64, 0x41);
+      final splitAt = boundary - 4;
+      for (var i = 0; i < marker.length; i++) {
+        data[splitAt + i] = marker[i];
+      }
+      binary.writeAsBytesSync(data);
+
+      final before = await patcher.inspect(installRoots: [install.path]);
+      expect(before.hasOriginal, isTrue);
+      expect(before.files.single.occurrences, 1);
+
+      final patched = await patcher.apply(installRoots: [install.path]);
+      expect(patched.isPatched, isTrue);
+      expect(patched.changedFiles, 1);
+      expect(binary.lengthSync(), data.length);
+      final afterBytes = binary.readAsBytesSync();
+      expect(
+        ascii.decode(afterBytes.sublist(splitAt, splitAt + marker.length)),
+        'inexigible',
+      );
+
+      final restored = await patcher.apply(
+        restore: true,
+        installRoots: [install.path],
+      );
+      expect(restored.hasOriginal, isTrue);
+      expect(binary.readAsBytesSync(), data);
     });
   });
 

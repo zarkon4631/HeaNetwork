@@ -1,10 +1,10 @@
 {
   "repo": "shtorm-7/sing-box-extended",
-  "tag": "v1.14.3-extended-2.7.3",
-  "version": "1.14.3-extended-2.7.3",
+  "tag": "v1.14.6-extended-2.7.4",
+  "version": "1.14.6-extended-2.7.4",
   "windows_amd64": {
-    "asset": "sing-box-1.14.3-extended-2.7.3-windows-amd64.zip",
-    "sha256": "ab7a7bddd51524854b853da1e72a8b94626d56aee0acfca46239146df6c099c7"
+    "asset": "sing-box-1.14.6-extended-2.7.4-windows-amd64.zip",
+    "sha256": "1b9d0420913d4606fdf941e1402f5fcf3d677cff5b7beca5be514788ba6eb8ca"
   },
   "xray": {
     "repo": "XTLS/Xray-core",
@@ -15,7 +15,7 @@
   "rule_sets": {
     "geosite-category-ru": {
       "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ru.srs",
-      "sha256": "4a217ace59b07527bc25bb05bb68cf7b7cbce760d5b479bab0c3cc2273b0ae6f"
+      "sha256": "767c150c9cdf53e231eb5f8801c022f0932edc420bbb2acac4381e3ed548ef96"
     },
     "geoip-ru": {
       "url": "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-ru.srs",
@@ -31,7 +31,7 @@
     },
     "geosite-category-ads-all": {
       "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs",
-      "sha256": "5744f0691898c4b91d236f7f2dcb4dc0095149b80a6345a613c6fa28edcba7d1"
+      "sha256": "47dc2c27eb2a070b480883678b35efac7f3656f0c5f6e01c2e7284d63d22edbd"
     }
   }
 }

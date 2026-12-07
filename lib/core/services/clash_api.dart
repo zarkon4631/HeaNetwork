@@ -89,7 +89,10 @@ class ClashApi {
     try {
       final res =
           await _send('GET', _uri('/connections')).timeout(const Duration(seconds: 3));
-      final body = await res.transform(utf8.decoder).join();
+      final body = await res
+          .transform(utf8.decoder)
+          .join()
+          .timeout(const Duration(seconds: 3));
       if (res.statusCode != 200) return null;
       final list = (jsonDecode(body) as Map)['connections'] as List? ?? const [];
       return [

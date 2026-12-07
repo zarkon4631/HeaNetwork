@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -95,6 +95,7 @@ class DesktopShell with WindowListener, TrayListener {
     await windowManager.setPreventClose(true);
 
     final shell = DesktopShell._(state);
+    shell._setVisible(!startHidden);
     windowManager.addListener(shell);
     trayManager.addListener(shell);
     await shell._refreshTray();
@@ -154,7 +155,13 @@ class DesktopShell with WindowListener, TrayListener {
     }
   }
 
+  void _setVisible(bool visible) {
+    state.setWindowVisible(visible);
+    if (!visible) PaintingBinding.instance.imageCache.clear();
+  }
+
   Future<void> _show() async {
+    _setVisible(true);
     await windowManager.show();
     await windowManager.focus();
   }
@@ -175,7 +182,20 @@ class DesktopShell with WindowListener, TrayListener {
   void onWindowClose() => _onClose();
 
   @override
+  void onWindowEvent(String eventName) {
+    switch (eventName) {
+      case 'show':
+      case 'restore':
+        _setVisible(true);
+      case 'hide':
+      case 'minimize':
+        _setVisible(false);
+    }
+  }
+
+  @override
   void onWindowFocus() {
+    _setVisible(true);
     if (state.settings.sshClientEnabled) {
       unawaited(state.checkPendingSshHandoff());
     }
@@ -204,6 +224,7 @@ class DesktopShell with WindowListener, TrayListener {
     if (action == CloseAction.exit) {
       await quit();
     } else {
+      _setVisible(false);
       await windowManager.hide();
     }
   }

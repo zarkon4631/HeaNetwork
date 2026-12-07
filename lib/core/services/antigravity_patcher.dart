@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import '../../platform/windows/win32.dart' as win32;
 
 final _originalField = ascii.encode('ineligible');
 final _patchedField = ascii.encode('inexigible');
+const _chunkSize = 1024 * 1024; // 1 MiB streaming buffer (binaries are ~200 MB)
 
 enum AntigravityBinaryState { original, patched, unsupported, unreadable }
 
@@ -80,21 +82,9 @@ class AntigravityPatcher {
     var changed = 0;
     for (final file in targets) {
       try {
-        final bytes = await file.readAsBytes();
-        final replacements = _replaceAll(bytes, from, to);
-        if (replacements == 0) {
-          files.add(_reportBytes(file.path, bytes));
-          continue;
-        }
-        await _writeAtomic(file, bytes);
-        changed++;
-        files.add(
-          AntigravityBinaryReport(
-            path: file.path,
-            state: targetState,
-            occurrences: replacements,
-          ),
-        );
+        final report = await _patchFile(file, from: from, to: to, targetState: targetState);
+        if (report.changed) changed++;
+        files.add(report.binary);
       } on Object catch (e) {
         files.add(
           AntigravityBinaryReport(
@@ -112,7 +102,7 @@ class AntigravityPatcher {
     final files = <AntigravityBinaryReport>[];
     for (final file in targets) {
       try {
-        files.add(_reportBytes(file.path, await file.readAsBytes()));
+        files.add(await _inspectFile(file));
       } on Object catch (e) {
         files.add(
           AntigravityBinaryReport(
@@ -126,9 +116,171 @@ class AntigravityPatcher {
     return AntigravityClientReport(files);
   }
 
-  AntigravityBinaryReport _reportBytes(String path, List<int> bytes) {
-    final original = _count(bytes, _originalField);
-    final patched = _count(bytes, _patchedField);
+  Future<AntigravityBinaryReport> _inspectFile(File file) async {
+    final overlap = _originalField.length - 1;
+    var original = 0;
+    var patched = 0;
+    final tail = <int>[];
+    final raf = await file.open();
+    try {
+      final buf = Uint8List(_chunkSize);
+      while (true) {
+        final n = await raf.readInto(buf);
+        if (n == 0) break;
+        final List<int> window;
+        if (tail.isEmpty) {
+          window = Uint8List.sublistView(buf, 0, n);
+        } else {
+          final merged = Uint8List(tail.length + n);
+          merged.setAll(0, tail);
+          merged.setRange(tail.length, tail.length + n, buf);
+          window = merged;
+        }
+        // Only count matches that start at or after [tail.length - overlap]
+        // (i.e. not already counted entirely inside the previous chunk).
+        final limit = window.length - _originalField.length;
+        for (var i = 0; i <= limit; i++) {
+          if (_matchesAt(window, i, _originalField)) {
+            original++;
+          } else if (_matchesAt(window, i, _patchedField)) {
+            patched++;
+          }
+        }
+        tail.clear();
+        if (overlap > 0 && window.length >= overlap) {
+          tail.addAll(window.sublist(window.length - overlap));
+        } else if (overlap > 0) {
+          tail.addAll(window);
+        }
+      }
+    } finally {
+      await raf.close();
+    }
+    return _reportCounts(file.path, original: original, patched: patched);
+  }
+
+  Future<({AntigravityBinaryReport binary, bool changed})> _patchFile(
+    File file, {
+    required List<int> from,
+    required List<int> to,
+    required AntigravityBinaryState targetState,
+  }) async {
+    final temp = File(
+      '${file.path}.$pid.${DateTime.now().microsecondsSinceEpoch}.heanetwork.tmp',
+    );
+    final overlap = from.length - 1;
+    var replacements = 0;
+    var original = 0;
+    var patched = 0;
+    final raf = await file.open();
+    RandomAccessFile? out;
+    try {
+      out = await temp.open(mode: FileMode.write);
+      final buf = Uint8List(_chunkSize);
+      var carry = Uint8List(0);
+      while (true) {
+        final n = await raf.readInto(buf);
+        if (n == 0) break;
+        final work = Uint8List(carry.length + n);
+        if (carry.isNotEmpty) work.setAll(0, carry);
+        work.setRange(carry.length, carry.length + n, buf);
+
+        // Process up to the safe prefix so a match spanning the boundary stays
+        // in [carry] for the next chunk.
+        final safeEnd = work.length > overlap ? work.length - overlap : 0;
+        var i = 0;
+        while (i < safeEnd) {
+          if (i + from.length <= work.length && _matchesAt(work, i, from)) {
+            for (var j = 0; j < to.length; j++) {
+              work[i + j] = to[j];
+            }
+            replacements++;
+            i += from.length;
+            continue;
+          }
+          if (i + _originalField.length <= work.length) {
+            if (_matchesAt(work, i, _originalField)) {
+              original++;
+            } else if (_matchesAt(work, i, _patchedField)) {
+              patched++;
+            }
+          }
+          i++;
+        }
+        // Keep everything from [i] onward as carry (at most [overlap] bytes
+        // unless a match extended past [safeEnd], in which case flush up to [i]).
+        final flushLen = i;
+        if (flushLen > 0) {
+          await out.writeFrom(work, 0, flushLen);
+        }
+        carry = flushLen < work.length
+            ? Uint8List.fromList(Uint8List.sublistView(work, flushLen))
+            : Uint8List(0);
+      }
+      if (carry.isNotEmpty) {
+        var i = 0;
+        while (i < carry.length) {
+          if (i + from.length <= carry.length && _matchesAt(carry, i, from)) {
+            for (var j = 0; j < to.length; j++) {
+              carry[i + j] = to[j];
+            }
+            replacements++;
+            i += from.length;
+            continue;
+          }
+          if (i + _originalField.length <= carry.length) {
+            if (_matchesAt(carry, i, _originalField)) {
+              original++;
+            } else if (_matchesAt(carry, i, _patchedField)) {
+              patched++;
+            }
+          }
+          i++;
+        }
+        await out.writeFrom(carry);
+      }
+      await out.flush();
+      await out.close();
+      out = null;
+      await raf.close();
+
+      if (replacements == 0) {
+        if (await temp.exists()) await temp.delete();
+        return (
+          binary: _reportCounts(file.path, original: original, patched: patched),
+          changed: false,
+        );
+      }
+      await _replaceAtomic(temp, file);
+      return (
+        binary: AntigravityBinaryReport(
+          path: file.path,
+          state: targetState,
+          occurrences: replacements,
+        ),
+        changed: true,
+      );
+    } catch (_) {
+      try {
+        await out?.close();
+      } on Object {
+        // Ignore cleanup failure.
+      }
+      try {
+        await raf.close();
+      } on Object {
+        // Already closed.
+      }
+      if (await temp.exists()) await temp.delete();
+      rethrow;
+    }
+  }
+
+  AntigravityBinaryReport _reportCounts(
+    String path, {
+    required int original,
+    required int patched,
+  }) {
     final state = original > 0
         ? AntigravityBinaryState.original
         : patched > 0
@@ -263,12 +415,8 @@ class AntigravityPatcher {
     await Future<void>.delayed(const Duration(seconds: 1));
   }
 
-  static Future<void> _writeAtomic(File file, List<int> bytes) async {
-    final temp = File(
-      '${file.path}.$pid.${DateTime.now().microsecondsSinceEpoch}.heanetwork.tmp',
-    );
+  static Future<void> _replaceAtomic(File temp, File file) async {
     try {
-      await temp.writeAsBytes(bytes, flush: true);
       if (Platform.isWindows) {
         if (!win32.replaceFile(temp.path, file.path)) {
           final error = win32.lastError();
@@ -287,42 +435,9 @@ class AntigravityPatcher {
   }
 }
 
-int _replaceAll(List<int> data, List<int> from, List<int> to) {
-  var count = 0;
-  var i = 0;
-  while (i <= data.length - from.length) {
-    var matches = true;
-    for (var j = 0; j < from.length; j++) {
-      if (data[i + j] != from[j]) {
-        matches = false;
-        break;
-      }
-    }
-    if (!matches) {
-      i++;
-      continue;
-    }
-    for (var j = 0; j < to.length; j++) {
-      data[i + j] = to[j];
-    }
-    count++;
-    i += from.length;
+bool _matchesAt(List<int> data, int offset, List<int> needle) {
+  for (var j = 0; j < needle.length; j++) {
+    if (data[offset + j] != needle[j]) return false;
   }
-  return count;
-}
-
-int _count(List<int> data, List<int> needle) {
-  if (data.length < needle.length) return 0;
-  var count = 0;
-  for (var i = 0; i <= data.length - needle.length; i++) {
-    var matches = true;
-    for (var j = 0; j < needle.length; j++) {
-      if (data[i + j] != needle[j]) {
-        matches = false;
-        break;
-      }
-    }
-    if (matches) count++;
-  }
-  return count;
+  return true;
 }

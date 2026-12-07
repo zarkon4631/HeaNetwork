@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../l10n/strings.dart';
@@ -51,6 +51,7 @@ class Shell extends StatefulWidget {
 
 class _ShellState extends State<Shell> {
   late final _tab = ValueNotifier(widget.initialTab);
+  late bool _visitedAntigravity = widget.initialTab == ShellTab.antigravity;
 
   @override
   void dispose() {
@@ -63,16 +64,24 @@ class _ShellState extends State<Shell> {
     // The state notifies once a second while connected (traffic); the shell
     // takes what it needs by select, so that does not rebuild every page
     // below it.
+    final state = context.read<AppState>();
     final connected = context.select<AppState, bool>((s) => s.isConnected);
     final animations = context.select<AppState, bool>((s) => s.settings.animations);
-    return AnimatedBackdrop(
-      connected: connected,
-      animate: animations,
-      child: ShellTab(
-        tab: _tab,
-        child: ValueListenableBuilder<int>(
-          valueListenable: _tab,
-          builder: (context, index, _) => _build(context, index),
+    return ValueListenableBuilder<bool>(
+      valueListenable: state.windowVisible,
+      builder: (context, visible, child) => TickerMode(
+        enabled: visible,
+        child: child!,
+      ),
+      child: AnimatedBackdrop(
+        connected: connected,
+        animate: animations,
+        child: ShellTab(
+          tab: _tab,
+          child: ValueListenableBuilder<int>(
+            valueListenable: _tab,
+            builder: (context, index, _) => _build(context, index),
+          ),
         ),
       ),
     );
@@ -101,6 +110,11 @@ class _ShellState extends State<Shell> {
             (!showAntigravity && index == ShellTab.antigravity)
         ? ShellTab.home
         : index;
+    if (!showAntigravity) {
+      _visitedAntigravity = false;
+    } else if (effectiveIndex == ShellTab.antigravity) {
+      _visitedAntigravity = true;
+    }
     final destinations = [
       (ShellTab.home, Icons.home_outlined, Icons.home_rounded, s.navHome),
       (ShellTab.routing, Icons.alt_route_outlined, Icons.alt_route_rounded, s.navRouting),
@@ -122,7 +136,10 @@ class _ShellState extends State<Shell> {
         const RoutingPage(),
         const SettingsPage(),
         if (showSsh) const SshPage() else const SizedBox.shrink(),
-        if (showAntigravity) const AntigravityPage() else const SizedBox.shrink(),
+        if (showAntigravity && _visitedAntigravity)
+          const AntigravityPage()
+        else
+          const SizedBox.shrink(),
       ],
     );
     final body = Column(

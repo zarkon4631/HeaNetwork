@@ -411,6 +411,7 @@ mixin AppStateConnection on AppStateBase {
         systemProxy?.enable(mixedPort);
       }
       if (isAndroid) await _writeActive(profile.id, clashPort, secret);
+      _clash?.close();
       _clash = ClashApi(clashPort, secret);
       _startStats();
       connected = true;
@@ -867,11 +868,26 @@ mixin AppStateConnection on AppStateBase {
       speed = s;
       totalUp += s.up;
       totalDown += s.down;
-      trafficTick.value++;
+      if (windowVisible.value) trafficTick.value++;
     }, onError: (_) {}, cancelOnError: true);
+    _syncRouteTimer();
+  }
+
+  void _syncRouteTimer() {
     _routeTimer?.cancel();
+    _routeTimer = null;
+    if (_clash == null || !windowVisible.value) return;
     _routeTimer =
         Timer.periodic(const Duration(seconds: 1), (_) => _pollRouteTraffic());
+  }
+
+  @override
+  void onWindowVisibilityChanged(bool visible) {
+    _syncRouteTimer();
+    if (visible && _clash != null) {
+      trafficTick.value++;
+      unawaited(_pollRouteTraffic());
+    }
   }
 
   /// Traffic of this session split by where it went.
@@ -891,7 +907,7 @@ mixin AppStateConnection on AppStateBase {
       final list = await clash.connections();
       if (list == null || !identical(clash, _clash)) return;
       routeTraffic = routeTraffic.add(list, _seenConnections);
-      trafficTick.value++;
+      if (windowVisible.value) trafficTick.value++;
     } finally {
       _pollingRoutes = false;
     }

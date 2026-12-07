@@ -1,15 +1,16 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
 
 /// The window background: a dark canvas with slow, drifting colour clouds
 /// that turn from blue to green while connected.
 ///
-/// The motion stops when [animate] is off or the platform asks for reduced
-/// motion, and by itself whenever the window is hidden (no frames are
-/// scheduled then), so it costs nothing in the tray.
+/// The motion stops when [animate] is off, when the platform asks for reduced
+/// motion, or when an enclosing [TickerMode] disables tickers (e.g. while
+/// hidden in the Windows tray).
 class AnimatedBackdrop extends StatefulWidget {
   const AnimatedBackdrop({
     super.key,
@@ -30,6 +31,7 @@ class _AnimatedBackdropState extends State<AnimatedBackdrop>
     with SingleTickerProviderStateMixin {
   late final _drift =
       AnimationController(vsync: this, duration: const Duration(seconds: 48));
+  final _shaders = _BackdropShaders();
 
   bool get _moving =>
       widget.animate && !MediaQuery.disableAnimationsOf(context);
@@ -57,6 +59,7 @@ class _AnimatedBackdropState extends State<AnimatedBackdrop>
   @override
   void dispose() {
     _drift.dispose();
+    _shaders.dispose();
     super.dispose();
   }
 
@@ -80,6 +83,7 @@ class _AnimatedBackdropState extends State<AnimatedBackdrop>
                 base: status.backdrop,
                 strength: dark ? 0.34 : 0.26,
                 vignette: dark,
+                shaders: _shaders,
               ),
             ),
           ),
@@ -109,6 +113,71 @@ const _clouds = [
   _Cloud(0.10, 0.88, 0.48, 0.07, 0.10, 3, 2, 4.4, Color(0xFF4F46E5), brandBlue),
 ];
 
+/// Reuses the gradient shaders across animation frames instead of allocating
+/// five native [ui.Shader] objects on every repaint.
+class _BackdropShaders {
+  Size? _size;
+  double? _mix;
+  Color? _base;
+  double? _strength;
+  bool? _vignette;
+
+  List<ui.Shader> clouds = const [];
+  ui.Shader? vignette;
+
+  void update({
+    required Size size,
+    required double mix,
+    required Color base,
+    required double strength,
+    required bool showVignette,
+  }) {
+    if (_size == size &&
+        _mix == mix &&
+        _base == base &&
+        _strength == strength &&
+        _vignette == showVignette) {
+      return;
+    }
+    dispose();
+    _size = size;
+    _mix = mix;
+    _base = base;
+    _strength = strength;
+    _vignette = showVignette;
+
+    final unit = math.max(size.width, size.height);
+    clouds = [
+      for (final c in _clouds)
+        RadialGradient(
+          colors: [
+            Color.lerp(c.idle, c.active, mix)!.withValues(alpha: strength),
+            Color.lerp(c.idle, c.active, mix)!.withValues(alpha: strength * 0.35),
+            Color.lerp(c.idle, c.active, mix)!.withValues(alpha: 0),
+          ],
+          stops: const [0, 0.45, 1],
+        ).createShader(Rect.fromCircle(center: Offset.zero, radius: c.radius * unit)),
+    ];
+    if (showVignette) {
+      vignette = RadialGradient(
+        radius: 0.95,
+        colors: [Colors.transparent, base.withValues(alpha: 0.72)],
+        stops: const [0.35, 1],
+      ).createShader(Offset.zero & size);
+    }
+  }
+
+  void dispose() {
+    for (final s in clouds) {
+      s.dispose();
+    }
+    clouds = const [];
+    vignette?.dispose();
+    vignette = null;
+    _size = null;
+  }
+}
+
 class _BackdropPainter extends CustomPainter {
   _BackdropPainter({
     required this.drift,
@@ -116,6 +185,7 @@ class _BackdropPainter extends CustomPainter {
     required this.base,
     required this.strength,
     required this.vignette,
+    required this.shaders,
   }) : super(repaint: drift);
 
   final Animation<double> drift;
@@ -123,51 +193,47 @@ class _BackdropPainter extends CustomPainter {
   final Color base;
   final double strength;
   final bool vignette;
+  final _BackdropShaders shaders;
 
   @override
   void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
     final rect = Offset.zero & size;
     canvas.drawRect(rect, Paint()..color = base);
 
+    shaders.update(
+      size: size,
+      mix: mix,
+      base: base,
+      strength: strength,
+      showVignette: vignette,
+    );
+
     final t = drift.value * 2 * math.pi;
     final unit = math.max(size.width, size.height);
-    for (final c in _clouds) {
-      final centre = Offset(
-        (c.x + c.ax * math.sin(t * c.fx + c.phase)) * size.width,
-        (c.y + c.ay * math.cos(t * c.fy + c.phase)) * size.height,
-      );
-      final radius = c.radius * unit;
-      final colour = Color.lerp(c.idle, c.active, mix)!;
-      canvas.drawCircle(
-        centre,
-        radius,
-        Paint()
-          ..shader = RadialGradient(
-            colors: [
-              colour.withValues(alpha: strength),
-              colour.withValues(alpha: strength * 0.35),
-              colour.withValues(alpha: 0),
-            ],
-            stops: const [0, 0.45, 1],
-          ).createShader(Rect.fromCircle(center: centre, radius: radius)),
-      );
+    final paint = Paint();
+    for (var i = 0; i < _clouds.length; i++) {
+      final c = _clouds[i];
+      final dx = (c.x + c.ax * math.sin(t * c.fx + c.phase)) * size.width;
+      final dy = (c.y + c.ay * math.cos(t * c.fy + c.phase)) * size.height;
+      paint.shader = shaders.clouds[i];
+      canvas.save();
+      canvas.translate(dx, dy);
+      canvas.drawCircle(Offset.zero, c.radius * unit, paint);
+      canvas.restore();
     }
 
-    if (vignette) {
+    final vig = shaders.vignette;
+    if (vig != null) {
       // Darkens the edges so content in the middle reads clearly.
-      canvas.drawRect(
-        rect,
-        Paint()
-          ..shader = RadialGradient(
-            radius: 0.95,
-            colors: [Colors.transparent, base.withValues(alpha: 0.72)],
-            stops: const [0.35, 1],
-          ).createShader(rect),
-      );
+      canvas.drawRect(rect, Paint()..shader = vig);
     }
   }
 
   @override
   bool shouldRepaint(_BackdropPainter old) =>
-      old.mix != mix || old.base != base || old.strength != strength;
+      old.mix != mix ||
+      old.base != base ||
+      old.strength != strength ||
+      old.vignette != vignette;
 }

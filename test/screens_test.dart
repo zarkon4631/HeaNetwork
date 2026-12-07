@@ -7,7 +7,7 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -935,6 +935,34 @@ void main() {
       await tester.tap(find.text('Свернуть в трей'));
       await tester.pumpAndSettle();
       expect(await answer, (CloseAction.tray, true));
+    }, variant: variant);
+
+    testWidgets('hiding the window pauses tickers and elapsed timer', (tester) async {
+      final state = makeState(elevated: true);
+      state.settings
+        ..locale = 'ru'
+        ..themeMode = 'dark';
+      await pumpApp(tester, state, size: desktop);
+      await tester.runAsync(state.connect);
+      await tester.pump();
+
+      final homeContext = tester.element(find.byType(HomePage));
+      expect(TickerMode.valuesOf(homeContext).enabled, isTrue);
+
+      state.setWindowVisible(false);
+      // Settling proves every repeating animation (backdrop drift, power ring)
+      // and periodic timer stopped scheduling frames while hidden in the tray.
+      await tester.pumpAndSettle();
+      expect(TickerMode.valuesOf(homeContext).enabled, isFalse);
+      expect(tester.binding.hasScheduledFrame, isFalse);
+
+      state.setWindowVisible(true);
+      await tester.pump();
+      expect(TickerMode.valuesOf(homeContext).enabled, isTrue);
+      expect(tester.binding.hasScheduledFrame, isTrue);
+
+      await state.disconnect();
+      await tester.pump(const Duration(milliseconds: 100));
     }, variant: variant);
   });
 
