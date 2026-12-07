@@ -3,6 +3,15 @@
 Раздел версии публикуется как описание релиза и показывается в приложении
 в блоке «Что нового», поэтому здесь простой текст без оформления.
 
+## 1.0.30
+
+- Исправлен рост потребления оперативной и видеопамяти на Windows при длительной работе приложения, в том числе в свёрнутом состоянии в трее: при скрытии или сворачивании окна теперь останавливаются анимации, фоновый опрос списка соединений и обновление счётчика времени, а при возврате окна интерфейс сразу обновляется.
+- Шейдеры анимированного фона теперь кешируются и переиспользуются между кадрами вместо создания на каждой перерисовке.
+- Проверка и исправление файлов на вкладке «Antigravity» переведены на потоковое чтение блоками по 1 МБ, а сама вкладка инициализируется только при открытии, без загрузки 200-мегабайтного файла в память при запуске.
+- Обновлены Flutter (3.50.2), ядро sing-box-extended (1.14.6-extended-2.7.4), списки маршрутизации и зависимости приложения.
+
+English: fixed high RAM and GPU memory growth on Windows during long sessions, including while minimized to the system tray. Hiding or minimizing the window now pauses animations, connection-list polling, and the session timer, refreshing immediately when shown again. Backdrop gradient shaders are now cached and reused across frames instead of allocated on every repaint. The Antigravity client check and patcher now stream files in 1 MB chunks and initialize lazily when the tab is opened instead of reading the ~200 MB binary into memory on startup. Updated Flutter (3.50.2), sing-box-extended (1.14.6-extended-2.7.4), routing rule-sets, and dependencies.
+
 ## 1.0.27
 
 - На вкладке «Antigravity» добавлено обратимое исправление клиентской проверки региона по образцу Antigravity Unlocker: HeaNetwork находит Language Server и заменяет сигнатуру ineligible на inexigible без изменения размера исполняемого файла. Кнопка «Восстановить» возвращает исходное состояние, а файлы неизвестных версий без нужной сигнатуры не изменяются.
