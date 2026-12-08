@@ -74,7 +74,7 @@ mixin AppStateUpdates on AppStateBase {
             notifyListeners();
           });
       if (isWindows) {
-        await disconnect();
+        await disconnect(keepAntigravity: false);
         await store.flush();
         if (!win32.shellExecute(file.path, args: '/SILENT /RELAUNCH=1')) {
           throw UpdateException('could not start the installer');

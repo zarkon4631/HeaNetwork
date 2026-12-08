@@ -82,6 +82,7 @@ mixin AppStateProfiles on AppStateBase {
     // connection now runs on what the copy holds or asks to be remade.
     _reselectAfterRemoval();
     if (status != CoreStatus.stopped) noteCoreChange();
+    await syncAntigravityAfterRestore();
     configRevision++;
     notifyListeners();
     return BackupRestore.ok;

@@ -415,10 +415,6 @@ class AppSettings {
     this.ownServersCollapsed = false,
     List<PortForward>? portForwards,
     this.selectedProfileId,
-    this.sshClientEnabled = false,
-    this.sshRouteViaProxy = false,
-    this.sshTerminalTheme = 'default',
-    this.sshHighlightKeywords = true,
     this.antigravityEnabled = false,
     this.antigravityProxy = '',
     this.antigravityProxyEnabled = false,
@@ -472,18 +468,6 @@ class AppSettings {
   /// The server to connect to.
   String? selectedProfileId;
 
-  /// Windows-only built-in SSH terminal & SFTP client. Off by default.
-  bool sshClientEnabled;
-
-  /// Default route for SSH connections when VPN is running.
-  bool sshRouteViaProxy;
-
-  /// Selected SSH terminal color theme preset id.
-  String sshTerminalTheme;
-
-  /// Termius-style client-side highlighting of IPs, errors, and status keywords.
-  bool sshHighlightKeywords;
-
   /// Windows-only Antigravity routing page and its built-in core rules.
   bool antigravityEnabled;
 
@@ -528,10 +512,6 @@ class AppSettings {
         'ownServersCollapsed': ownServersCollapsed,
         'portForwards': portForwards.map((e) => e.toJson()).toList(),
         'selectedProfileId': selectedProfileId,
-        if (sshClientEnabled) 'sshClientEnabled': true,
-        if (sshRouteViaProxy) 'sshRouteViaProxy': true,
-        if (sshTerminalTheme != 'default') 'sshTerminalTheme': sshTerminalTheme,
-        if (!sshHighlightKeywords) 'sshHighlightKeywords': false,
         if (antigravityEnabled) 'antigravityEnabled': true,
         if (antigravityProxy.isNotEmpty) 'antigravityProxy': antigravityProxy,
         if (antigravityProxyEnabled) 'antigravityProxyEnabled': true,
@@ -572,12 +552,6 @@ class AppSettings {
             .map((e) => PortForward.fromJson(Map<String, dynamic>.from(e as Map)))
             .toList(),
         selectedProfileId: j['selectedProfileId'] as String?,
-        sshClientEnabled: j['sshClientEnabled'] as bool? ?? false,
-        sshRouteViaProxy: j['sshRouteViaProxy'] as bool? ?? false,
-        sshTerminalTheme: (j['sshTerminalTheme'] as String?)?.isNotEmpty == true
-            ? j['sshTerminalTheme'] as String
-            : 'default',
-        sshHighlightKeywords: j['sshHighlightKeywords'] as bool? ?? true,
         antigravityEnabled: j['antigravityEnabled'] as bool? ?? false,
         antigravityProxy: j['antigravityProxy'] as String? ?? '',
         antigravityProxyEnabled: j['antigravityProxyEnabled'] as bool? ?? false,

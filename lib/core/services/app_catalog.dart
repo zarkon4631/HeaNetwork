@@ -100,7 +100,11 @@ class AppCatalog {
             .invokeMethod<Uint8List>('icon', {'package': packageName});
         if (png == null) return null;
         final codec = await ui.instantiateImageCodec(png);
-        return (await codec.getNextFrame()).image;
+        try {
+          return (await codec.getNextFrame()).image;
+        } finally {
+          codec.dispose();
+        }
       }
       if (processPath != null && Platform.isWindows) {
         final px = win32.fileIcon(processPath);

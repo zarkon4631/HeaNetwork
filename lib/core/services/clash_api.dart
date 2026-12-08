@@ -119,7 +119,10 @@ class ClashApi {
         _uri('/proxies/${Uri.encodeComponent(tag)}/delay',
             {'url': url, 'timeout': '$timeoutMs'}),
       ).timeout(Duration(milliseconds: timeoutMs + 2000));
-      final body = await res.transform(utf8.decoder).join();
+      final body = await res
+          .transform(utf8.decoder)
+          .join()
+          .timeout(Duration(milliseconds: timeoutMs + 2000));
       if (res.statusCode != 200) return -1;
       return ((jsonDecode(body) as Map)['delay'] as num?)?.toInt() ?? -1;
     } on Object {

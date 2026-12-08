@@ -44,7 +44,8 @@ String scrubLogLine(String line) {
   var out = line.replaceAllMapped(_linkCredentials, (m) => '${m.group(1)}://[…]@');
   out = out.replaceAllMapped(_url, _scrubUrl);
   out = out.replaceAll(_uuid, '[uuid]');
-  out = out.replaceAll(_secretField, '${1}${2}[…]');
+  out = out.replaceAllMapped(
+      _secretField, (m) => '${m.group(1)}${m.group(2)}[…]');
   return out;
 }
 

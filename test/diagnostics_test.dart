@@ -111,10 +111,11 @@ void main() {
 
     test('password fields go, whatever shape they take', () {
       expect(scrubLogLine('config password: hunter2 end'),
-          isNot(contains('hunter2')));
-      expect(scrubLogLine('password=hunter2'), isNot(contains('hunter2')));
-      expect(scrubLogLine('private-key: 8N7rTkeymaterialishere000000000000000000000='),
-          isNot(contains('8N7rTkeymaterialishere')));
+          'config password: […] end');
+      expect(scrubLogLine('password=hunter2'), 'password=[…]');
+      expect(
+          scrubLogLine('private-key: 8N7rTkeymaterialishere000000000000000000000='),
+          'private-key: […]');
     });
 
     test('a plain line comes back untouched', () {

@@ -116,6 +116,13 @@ List<Map<String, dynamic>> _antigravityProxyBypassRules(
         'port': [proxy.port],
         'action': 'route',
         'outbound': tagDirect,
+      }
+    else
+      {
+        'domain': [proxy.host],
+        'port': [proxy.port],
+        'action': 'route',
+        'outbound': tagDirect,
       },
     if (env.platform == CorePlatform.windows && env.appPath != null)
       {
@@ -149,7 +156,7 @@ const antigravityDomains = [
 ];
 
 const antigravityProcessPattern =
-    r'(?i)(^|[\\/])(Antigravity|Antigravity IDE|Antigravity CLI|agy|language_server|language_server_windows_x64)\.exe$';
+    r'(?i)((^|[\\/])(Antigravity|Antigravity IDE|Antigravity CLI|agy|language_server_windows_x64)\.exe$|[\\/](Antigravity|Antigravity IDE|agy|\.gemini)[\\/](.*[\\/])?language_server\.exe$)';
 
 /// The tunnel's own IPv4 address. The subnet deliberately differs from
 /// sing-box's default 172.19.0.1/30, which most other clients use.
@@ -580,7 +587,7 @@ class _Plan {
         'action': 'hijack-dns',
       },
       {'ip_is_private': true, 'action': 'route', 'outbound': tagDirect},
-      if (!settings.ipv6 && (tun || antigravityNeedsTun))
+      if (!settings.ipv6 && tun)
         {'ip_version': 6, 'action': 'reject'},
       for (final f in forwards)
         {
@@ -598,18 +605,20 @@ class _Plan {
         },
     ];
 
-    // The user's own rules: programs, then sites.
-    for (final action in _byPrecedence) {
-      final cond = appConditions(appsWith(action), env.platform);
-      if (cond.isNotEmpty) rules.add({...cond, ...routeTo(action)});
-    }
-    for (final action in _byPrecedence) {
-      final cond = _domainConditions(domainsWith(action));
-      if (cond.isNotEmpty) rules.add({...cond, ...routeTo(action)});
-    }
-
-    if (antigravity) {
+    void addAntigravityRouteRules() {
       if (antigravityUsesProxy) {
+        if (!settings.ipv6 && !tun) {
+          rules.add({
+            'ip_version': 6,
+            'process_path_regex': [antigravityProcessPattern],
+            'action': 'reject',
+          });
+          rules.add({
+            'ip_version': 6,
+            'domain': antigravityDomains,
+            'action': 'reject',
+          });
+        }
         // An HTTP proxy cannot carry UDP (e.g. QUIC/HTTP3); rejecting UDP
         // makes Electron and Go fall back to TCP TLS over CONNECT immediately.
         rules.add({
@@ -643,8 +652,24 @@ class _Plan {
 
     if (antigravityNeedsTun) {
       // Main VPN is in system-proxy mode: TUN only exists for Antigravity, so
-      // all other traffic arriving on tun-in must leave directly.
+      // match Antigravity first and send every other tun-in connection straight
+      // out before the user/panel VPN rules run for mixed-in.
+      addAntigravityRouteRules();
       rules.add({'inbound': 'tun-in', 'action': 'route', 'outbound': tagDirect});
+    }
+
+    // The user's own rules: programs, then sites.
+    for (final action in _byPrecedence) {
+      final cond = appConditions(appsWith(action), env.platform);
+      if (cond.isNotEmpty) rules.add({...cond, ...routeTo(action)});
+    }
+    for (final action in _byPrecedence) {
+      final cond = _domainConditions(domainsWith(action));
+      if (cond.isNotEmpty) rules.add({...cond, ...routeTo(action)});
+    }
+
+    if (antigravity && !antigravityNeedsTun) {
+      addAntigravityRouteRules();
     }
 
     // The panel's rules come after the user's own, which therefore win.
@@ -717,17 +742,7 @@ class _Plan {
     ];
     final rules = <Map<String, dynamic>>[];
 
-    final blocked = _domainConditions(domainsWith(RouteAction.block), domainsOnly: true);
-    if (blocked.isNotEmpty) rules.add({...blocked, 'action': 'reject'});
-    if (blockAds) {
-      rules.add({'rule_set': [ruleSetAds], 'action': 'reject'});
-    }
-    final direct = _domainConditions(domainsWith(RouteAction.direct), domainsOnly: true);
-    if (direct.isNotEmpty) {
-      rules.add({...direct, 'action': 'route', 'server': tagDnsDirect});
-    }
-
-    if (antigravity) {
+    void addAntigravityDnsRules() {
       final server = antigravityUsesProxy ? tagDnsAntigravity : tagDnsRemote;
       rules.add({
         'process_path_regex': [antigravityProcessPattern],
@@ -743,12 +758,27 @@ class _Plan {
 
     if (antigravityNeedsTun) {
       // In system-proxy + Antigravity-TUN mode, OS DNS queries on tun-in
-      // other than Antigravity resolve directly, as without a TUN VPN.
+      // other than Antigravity resolve directly, untouched by VPN DNS rules.
+      addAntigravityDnsRules();
       rules.add({
         'inbound': 'tun-in',
         'action': 'route',
         'server': tagDnsDirect,
       });
+    }
+
+    final blocked = _domainConditions(domainsWith(RouteAction.block), domainsOnly: true);
+    if (blocked.isNotEmpty) rules.add({...blocked, 'action': 'reject'});
+    if (blockAds) {
+      rules.add({'rule_set': [ruleSetAds], 'action': 'reject'});
+    }
+    final direct = _domainConditions(domainsWith(RouteAction.direct), domainsOnly: true);
+    if (direct.isNotEmpty) {
+      rules.add({...direct, 'action': 'route', 'server': tagDnsDirect});
+    }
+
+    if (antigravity && !antigravityNeedsTun) {
+      addAntigravityDnsRules();
     }
 
     final panel = this.panel;
@@ -842,14 +872,16 @@ Map<String, dynamic> buildAntigravityProxyConfig({
         'tag': 'tun-in',
         'address': [tunAddress4, 'fdfe:dcba:9877::1/126'],
         'auto_route': true,
-        'strict_route': settings.strictRoute,
+        // Never enable the VPN kill-switch when the main VPN is off: this TUN
+        // only redirects Antigravity while everything else leaves directly.
+        'strict_route': false,
         'stack': settings.tunStack,
         if (settings.tunMtu > 0) 'mtu': settings.tunMtu,
       },
     ],
     'outbounds': [
-      proxy.toOutbound(tag: tagAntigravityProxy),
       {'type': 'direct', 'tag': tagDirect},
+      proxy.toOutbound(tag: tagAntigravityProxy),
     ],
     'route': {
       'rules': [
@@ -865,13 +897,24 @@ Map<String, dynamic> buildAntigravityProxyConfig({
           'action': 'hijack-dns',
         },
         {'ip_is_private': true, 'action': 'route', 'outbound': tagDirect},
-        if (!settings.ipv6) {'ip_version': 6, 'action': 'reject'},
         if (env.platform == CorePlatform.windows && env.corePath != null)
           {
             'process_path': [env.corePath],
             'action': 'route',
             'outbound': tagDirect,
           },
+        if (!settings.ipv6) ...[
+          {
+            'ip_version': 6,
+            'process_path_regex': [antigravityProcessPattern],
+            'action': 'reject',
+          },
+          {
+            'ip_version': 6,
+            'domain': antigravityDomains,
+            'action': 'reject',
+          },
+        ],
         {
           'network': 'udp',
           'process_path_regex': [antigravityProcessPattern],

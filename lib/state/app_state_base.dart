@@ -10,7 +10,6 @@ import '../core/config/config_builder.dart';
 import '../core/models/panel_routing.dart';
 import '../core/models/profile.dart';
 import '../core/models/settings.dart';
-import '../core/models/ssh.dart';
 import '../core/services/core_controller.dart';
 import '../core/services/device_identity.dart';
 import '../core/services/latency_tester.dart';
@@ -113,7 +112,6 @@ abstract class AppStateBase extends ChangeNotifier {
     this.tcpProbe,
     this.publicIp,
     this.tunnelCheck,
-    this.sshSecretCodec,
     bool? elevated,
     Updater? updater,
   })  : elevated = elevated ??
@@ -149,9 +147,6 @@ abstract class AppStateBase extends ChangeNotifier {
   /// Finds out whether the running tunnel takes TCP connections (Windows);
   /// null skips the question.
   final Future<bool> Function()? tunnelCheck;
-
-  /// Encrypts SSH credentials on disk; defaults to Windows DPAPI in production.
-  final SshSecretCodec? sshSecretCodec;
 
   bool get isWindows => platform == CorePlatform.windows;
 
@@ -206,9 +201,6 @@ abstract class AppStateBase extends ChangeNotifier {
   /// of [AppState.dispose].
   void disposeConnection();
 
-  /// Tears down active SSH sessions and watchers; the SSH facet implements it.
-  void disposeSsh();
-
   /// Whether the app window is currently visible to the user (false while
   /// hidden in the Windows tray or minimized). Pausing tickers, animations
   /// and UI polling while hidden avoids background CPU and GPU memory growth.
@@ -233,6 +225,9 @@ abstract class AppStateBase extends ChangeNotifier {
   /// When [keepAntigravity] is true and a dedicated Antigravity HTTP proxy is
   /// enabled, the core transitions back to standalone Antigravity mode.
   Future<void> disconnect({bool keepAntigravity = true});
+
+  /// Reconciles the standalone Antigravity core after restoring a backup.
+  Future<void> syncAntigravityAfterRestore();
 
   /// Looks for a newer release; the updates facet implements it.
   Future<void> checkForUpdate({bool silent = false});
@@ -469,7 +464,6 @@ abstract class AppStateBase extends ChangeNotifier {
     _disposed = true;
     core.removeListener(onCoreChanged);
     disposeConnection();
-    disposeSsh();
     windowVisible.dispose();
     updater.close();
     super.dispose();

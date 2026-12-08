@@ -118,7 +118,12 @@ void main() {
       ]) {
         expect(pattern.hasMatch(path), isTrue, reason: path);
       }
-      expect(pattern.hasMatch(r'C:\Other\editor.exe'), isFalse);
+      for (final other in [
+        r'C:\Other\editor.exe',
+        r'C:\Windsurf\resources\bin\language_server.exe',
+      ]) {
+        expect(pattern.hasMatch(other), isFalse, reason: other);
+      }
 
       final disabled = antigravityConfig(enabled: false);
       expect(rulesOf(disabled, 'route').any(hasDomain), isFalse);
@@ -429,14 +434,12 @@ void main() {
       expect(find.text('Восстановить'), findsOneWidget);
     });
 
-    testWidgets('the setting is next to SSH and persists', (tester) async {
+    testWidgets('the setting appears in Settings and persists', (tester) async {
       tester.view.physicalSize = const Size(1200, 800);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       final state = makeState();
-      state.settings
-        ..locale = 'ru'
-        ..sshClientEnabled = true;
+      state.settings.locale = 'ru';
       await tester.pumpWidget(
         HeaApp(
           state: state,
@@ -447,11 +450,6 @@ void main() {
       final setting = find.widgetWithText(SwitchListTile, 'Antigravity');
       await tester.ensureVisible(setting);
       await tester.pump();
-      final ssh = find.text('SSH-клиент (Терминал и SFTP)');
-      expect(
-        tester.getTopLeft(ssh).dy,
-        lessThan(tester.getTopLeft(setting).dy),
-      );
       expect(state.settings.antigravityEnabled, isFalse);
       await tester.runAsync(() async {
         await tester.tap(setting);
@@ -673,10 +671,21 @@ void main() {
       );
       expect((standalone['route'] as Map)['final'], tagDirect);
       expect(
+        ((standalone['outbounds'] as List).first as Map)['tag'],
+        tagDirect,
+      );
+      expect(
         ((standalone['inbounds'] as List).first as Map)['strict_route'],
-        settings.strictRoute,
+        isFalse,
       );
       final standaloneRules = rulesOf(standalone, 'route');
+      expect(
+        standaloneRules.any(
+          (r) => r['ip_version'] == 6 && r['action'] == 'reject' && r.length == 2,
+        ),
+        isFalse,
+        reason: 'standalone Antigravity must not reject IPv6 for non-Antigravity apps',
+      );
       final sniffIdx = standaloneRules.indexWhere((r) => r['action'] == 'sniff');
       final bypassIpIdx = standaloneRules.indexWhere(
         (r) =>
@@ -704,6 +713,23 @@ void main() {
       );
       await checkWithCore('standalone', standalone);
 
+      // Domain-based Antigravity proxy gets a direct bypass rule too.
+      final domainProxyCfg = buildAntigravityProxyConfig(
+        proxy: AntigravityProxy.tryParse('u:p@proxy.example.com:8080')!,
+        settings: settings,
+        env: env,
+      );
+      final domainRules = rulesOf(domainProxyCfg, 'route');
+      expect(
+        domainRules.indexWhere(
+          (r) =>
+              (r['domain'] as List?)?.contains('proxy.example.com') == true &&
+              r['outbound'] == tagDirect,
+        ),
+        lessThan(domainRules.indexWhere((r) => r['action'] == 'sniff')),
+      );
+      await checkWithCore('standalone_domain', domainProxyCfg);
+
       // 2. Hybrid TUN VPN + dedicated Antigravity HTTP proxy.
       final hybridTun = buildConfig(
         profile: parseLink(sampleLinks['vless-reality-vision']!),
@@ -730,18 +756,36 @@ void main() {
       final hybridSys = buildConfig(
         profile: parseLink(sampleLinks['vless-reality-vision']!),
         settings: sysSettings,
-        routing: RoutingSettings(),
+        routing: RoutingSettings(
+          apps: [
+            AppRule(
+              name: 'Other App',
+              processName: 'other.exe',
+              action: RouteAction.proxy,
+            ),
+          ],
+          domains: [
+            DomainRule(
+              kind: DomainRuleKind.domainSuffix,
+              value: 'example.org',
+              action: RouteAction.proxy,
+            ),
+          ],
+        ),
         env: env,
       );
       final inbounds = (hybridSys['inbounds'] as List).cast<Map<String, dynamic>>();
       expect(inbounds.any((i) => i['type'] == 'mixed'), isTrue);
       expect(inbounds.any((i) => i['type'] == 'tun' && i['strict_route'] == false), isTrue);
-      expect(
-        rulesOf(hybridSys, 'route').any(
-          (r) => r['inbound'] == 'tun-in' && r['outbound'] == tagDirect,
-        ),
-        isTrue,
+      final sysRules = rulesOf(hybridSys, 'route');
+      final tunDirectIdx = sysRules.indexWhere(
+        (r) => r['inbound'] == 'tun-in' && r['outbound'] == tagDirect,
       );
+      final userDomainIdx = sysRules.indexWhere(
+        (r) => (r['domain_suffix'] as List?)?.contains('example.org') == true,
+      );
+      expect(tunDirectIdx, greaterThanOrEqualTo(0));
+      expect(userDomainIdx, greaterThan(tunDirectIdx));
       await checkWithCore('hybrid_sys', hybridSys);
     }, testOn: 'windows');
 

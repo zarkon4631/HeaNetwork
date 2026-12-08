@@ -194,12 +194,7 @@ class DesktopShell with WindowListener, TrayListener {
   }
 
   @override
-  void onWindowFocus() {
-    _setVisible(true);
-    if (state.settings.sshClientEnabled) {
-      unawaited(state.checkPendingSshHandoff());
-    }
-  }
+  void onWindowFocus() => _setVisible(true);
 
   Future<void> _onClose() async {
     var action = state.settings.closeAction;

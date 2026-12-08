@@ -790,6 +790,20 @@ mixin AppStateConnection on AppStateBase {
     }
   }
 
+  @override
+  Future<void> syncAntigravityAfterRestore() async {
+    if (!isWindows || isConnected || _connecting != null) return;
+    final wanted =
+        settings.hasActiveAntigravityProxy ? settings.parsedAntigravityProxy : null;
+    if (wanted == null || !elevated) {
+      if (coreRole == CoreRole.antigravity) await stopAntigravityProxy();
+      return;
+    }
+    if (coreRole != CoreRole.antigravity || activeAntigravityProxy != wanted) {
+      await _startAntigravityInternal();
+    }
+  }
+
   /// Saves and applies the dedicated Antigravity HTTP proxy.
   ///
   /// When [enabled] is true, [rawInput] must parse as an [AntigravityProxy]

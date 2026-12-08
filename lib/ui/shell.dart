@@ -8,7 +8,6 @@ import 'backdrop.dart';
 import 'home_page.dart';
 import 'routing_page.dart';
 import 'settings_page.dart';
-import 'ssh_page.dart';
 import 'theme.dart';
 
 /// The selected top-level tab, reachable from any page so that e.g. a
@@ -20,8 +19,7 @@ class ShellTab extends InheritedNotifier<ValueNotifier<int>> {
   static const home = 0;
   static const routing = 1;
   static const settings = 2;
-  static const ssh = 3;
-  static const antigravity = 4;
+  static const antigravity = 3;
 
   static ValueNotifier<int> of(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<ShellTab>()!.notifier!;
@@ -89,27 +87,17 @@ class _ShellState extends State<Shell> {
 
   Widget _build(BuildContext context, int index) {
     final s = S.of(context);
-    final (compact, windows, tv, sshEnabled, hasPendingSsh, antigravityEnabled) =
-        context.select<AppState, (bool, bool, bool, bool, bool, bool)>((st) => (
+    final (compact, windows, tv, antigravityEnabled) =
+        context.select<AppState, (bool, bool, bool, bool)>((st) => (
               st.compactView,
               st.isWindows,
               st.isTv,
-              st.settings.sshClientEnabled,
-              st.pendingSshImport != null,
               st.settings.antigravityEnabled,
             ));
     final state = context.read<AppState>();
-    final showSsh = windows && sshEnabled;
     final showAntigravity = windows && antigravityEnabled;
-    if (showSsh && hasPendingSsh && index != ShellTab.ssh) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _tab.value = ShellTab.ssh;
-      });
-    }
-    final effectiveIndex = (!showSsh && index == ShellTab.ssh) ||
-            (!showAntigravity && index == ShellTab.antigravity)
-        ? ShellTab.home
-        : index;
+    final effectiveIndex =
+        !showAntigravity && index == ShellTab.antigravity ? ShellTab.home : index;
     if (!showAntigravity) {
       _visitedAntigravity = false;
     } else if (effectiveIndex == ShellTab.antigravity) {
@@ -118,8 +106,6 @@ class _ShellState extends State<Shell> {
     final destinations = [
       (ShellTab.home, Icons.home_outlined, Icons.home_rounded, s.navHome),
       (ShellTab.routing, Icons.alt_route_outlined, Icons.alt_route_rounded, s.navRouting),
-      if (showSsh)
-        (ShellTab.ssh, Icons.terminal_outlined, Icons.terminal_rounded, s.navSsh),
       if (showAntigravity)
         (
           ShellTab.antigravity,
@@ -135,7 +121,6 @@ class _ShellState extends State<Shell> {
         const HomePage(),
         const RoutingPage(),
         const SettingsPage(),
-        if (showSsh) const SshPage() else const SizedBox.shrink(),
         if (showAntigravity && _visitedAntigravity)
           const AntigravityPage()
         else

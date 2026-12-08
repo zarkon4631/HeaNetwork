@@ -3,6 +3,15 @@
 Раздел версии публикуется как описание релиза и показывается в приложении
 в блоке «Что нового», поэтому здесь простой текст без оформления.
 
+## 1.0.31
+
+- Убран встроенный SSH/SFTP-клиент вместе с вкладкой, настройками, ассоциациями файлов .heassh и лишними зависимостями (dartssh2, xterm).
+- Изолирована маршрутизация Antigravity: автономный режим больше не включает strict_route и не блокирует IPv6 для остальных программ Windows, а в гибридном режиме системного прокси правила VPN больше не перехватывают сторонние приложения через TUN.
+- Уточнён шаблон процессов Antigravity (language_server.exe матчится только внутри папок Antigravity/agy/.gemini) и добавлен прямой обход для HTTP-прокси, заданного доменом.
+- Исправлены ошибки из аудита: остановка автономного ядра Antigravity перед установкой обновления на Windows, синхронизация Antigravity после восстановления резервной копии, маскирование полей password/secret в диагностическом логе, таймаут чтения ответа в ClashApi.delay и освобождение кодека иконок на Android.
+
+English: removed the built-in SSH/SFTP client, its tab, settings, .heassh associations, and dependencies (dartssh2, xterm). Isolated Antigravity routing so standalone mode no longer enables strict_route or blocks IPv6 for other Windows apps, and hybrid system-proxy mode keeps non-Antigravity TUN traffic out of user VPN rules. Narrowed the Antigravity process pattern so language_server.exe only matches under Antigravity/agy/.gemini paths, and added a direct bypass rule for hostname-based Antigravity HTTP proxies. Fixed audit bugs: stop standalone Antigravity core before running the Windows update installer, reconcile standalone Antigravity after restoring a backup, preserve field names when scrubbing password/secret lines in diagnostic logs, enforce a body timeout in ClashApi.delay, and dispose Android icon codecs.
+
 ## 1.0.30
 
 - Исправлен рост потребления оперативной и видеопамяти на Windows при длительной работе приложения, в том числе в свёрнутом состоянии в трее: при скрытии или сворачивании окна теперь останавливаются анимации, фоновый опрос списка соединений и обновление счётчика времени, а при возврате окна интерфейс сразу обновляется.
