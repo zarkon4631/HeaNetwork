@@ -559,9 +559,20 @@ class S {
   String get antigravityProxyClear => _t('Очистить', 'Clear');
   String get antigravityShowProxy => _t('Показать', 'Show');
   String get antigravityHideProxy => _t('Скрыть', 'Hide');
-  String get antigravityNeedAdminHint => _t(
-      'Для перехвата трафика Antigravity без изменения его настроек нужны права администратора.',
-      'Administrator rights are needed to route Antigravity traffic transparently without editing its settings.');
+  String antigravityLocalProxyHint(int port) => _t(
+      'Локальный прокси 127.0.0.1:$port работает без TUN и не трогает маршруты Windows, игры и другие программы. Запустите Antigravity кнопкой ниже.',
+      'Local proxy 127.0.0.1:$port runs without TUN and does not touch Windows routes, games, or other apps. Launch Antigravity with the button below.');
+  String get antigravityLaunchAction =>
+      _t('Запустить Antigravity с прокси', 'Launch Antigravity with proxy');
+  String get antigravityRestartTitle =>
+      _t('Перезапустить Antigravity?', 'Restart Antigravity?');
+  String get antigravityRestartConfirm => _t(
+      'Antigravity уже запущен. Сохраните работу — приложение будет перезапущено с локальным прокси.',
+      'Antigravity is already running. Save your work — it will be restarted with the local proxy.');
+  String get antigravityRestartAction => _t('Перезапустить', 'Restart');
+  String antigravityLaunched(int port) => _t(
+      'Antigravity запущен через 127.0.0.1:$port',
+      'Antigravity launched via 127.0.0.1:$port');
   String get antigravityActionProxy => _t('HTTP-прокси', 'HTTP proxy');
   String get antigravityDisconnected => _t('VPN не подключён', 'VPN is disconnected');
   String get antigravityConnectHint => _t(

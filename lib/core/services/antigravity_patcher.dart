@@ -47,13 +47,109 @@ class AntigravityPatcher {
     Map<String, String>? environment,
     List<String> Function()? runningExecutables,
     Future<void> Function()? stopProcesses,
+    Future<bool> Function(
+      String executable,
+      List<String> arguments,
+      Map<String, String> environment,
+    )? startProcess,
   })  : _environment = environment ?? Platform.environment,
         _runningExecutables = runningExecutables ?? _defaultRunningExecutables,
-        _stopProcesses = stopProcesses ?? _defaultStopProcesses;
+        _stopProcesses = stopProcesses ?? _defaultStopProcesses,
+        _startProcess = startProcess ?? _defaultStartProcess;
 
   final Map<String, String> _environment;
   final List<String> Function() _runningExecutables;
   final Future<void> Function() _stopProcesses;
+  final Future<bool> Function(
+    String executable,
+    List<String> arguments,
+    Map<String, String> environment,
+  ) _startProcess;
+
+  static List<String> proxyArguments(int port) => [
+        '--proxy-server=http://127.0.0.1:$port',
+        '--proxy-bypass-list=localhost;127.0.0.1;[::1];<local>',
+      ];
+
+  static Map<String, String> proxyEnvironment(
+    int port, [
+    Map<String, String> base = const {},
+  ]) {
+    final url = 'http://127.0.0.1:$port';
+    return {
+      ...base,
+      'HTTP_PROXY': url,
+      'HTTPS_PROXY': url,
+      'http_proxy': url,
+      'https_proxy': url,
+      'NO_PROXY': 'localhost,127.0.0.1,::1',
+      'no_proxy': 'localhost,127.0.0.1,::1',
+    };
+  }
+
+  bool isAppRunning() {
+    final sep = Platform.pathSeparator;
+    for (final executable in _runningExecutables()) {
+      final name = executable
+          .replaceAll('/', sep)
+          .split(sep)
+          .last
+          .toLowerCase();
+      if (name == 'antigravity.exe' ||
+          name == 'antigravity ide.exe' ||
+          (name.startsWith('language_server') && name.endsWith('.exe'))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  String? findAppExecutable({Iterable<String> installRoots = const []}) {
+    final sep = Platform.pathSeparator;
+    for (final executable in _runningExecutables()) {
+      final name = executable
+          .replaceAll('/', sep)
+          .split(sep)
+          .last
+          .toLowerCase();
+      if ((name == 'antigravity.exe' || name == 'antigravity ide.exe') &&
+          File(executable).existsSync()) {
+        return executable;
+      }
+    }
+    final roots = <String>[
+      ...installRoots,
+      ..._knownInstallRoots(),
+    ];
+    for (final root in roots) {
+      if (root.isEmpty) continue;
+      for (final exe in const ['Antigravity.exe', 'Antigravity IDE.exe']) {
+        final file = File('$root$sep$exe');
+        if (file.existsSync()) return file.path;
+      }
+    }
+    return null;
+  }
+
+  /// Launches Antigravity with Chromium `--proxy-server` flags and process-only
+  /// `HTTP_PROXY`/`HTTPS_PROXY` variables pointing at `127.0.0.1:[port]`.
+  /// Returns false when `Antigravity.exe` cannot be found.
+  Future<bool> launchWithProxy(
+    int port, {
+    bool restartIfRunning = true,
+    Iterable<String> installRoots = const [],
+  }) async {
+    final exe = findAppExecutable(installRoots: installRoots);
+    if (exe == null) return false;
+    if (restartIfRunning && isAppRunning()) {
+      await _stopProcesses();
+    }
+    return _startProcess(
+      exe,
+      proxyArguments(port),
+      proxyEnvironment(port, _environment),
+    );
+  }
 
   Future<AntigravityClientReport> inspect({
     Iterable<String> installRoots = const [],
@@ -344,28 +440,10 @@ class AntigravityPatcher {
       addLanguageServers(extensionBin);
     }
 
-    final local = _environment['LOCALAPPDATA'] ?? '';
+    for (final root in _knownInstallRoots()) {
+      addRoot(root);
+    }
     final home = _environment['USERPROFILE'] ?? '';
-    for (final base in [
-      _environment['PROGRAMFILES'] ?? '',
-      _environment['PROGRAMFILES(X86)'] ?? '',
-    ]) {
-      if (base.isEmpty) continue;
-      addRoot('$base${separator}Antigravity');
-      addRoot('$base${separator}Antigravity IDE');
-    }
-    if (local.isNotEmpty) {
-      for (final root in [
-        '$local${separator}Programs${separator}Antigravity',
-        '$local${separator}Programs${separator}Antigravity IDE',
-        '$local${separator}Antigravity',
-        '$local${separator}Antigravity IDE',
-        '$local${separator}agy${separator}bin',
-        '$local${separator}agy',
-      ]) {
-        addRoot(root);
-      }
-    }
     if (home.isNotEmpty) {
       addRoot('$home$separator.gemini${separator}bin');
     }
@@ -402,8 +480,47 @@ class AntigravityPatcher {
     return targets.values.toList();
   }
 
+  List<String> _knownInstallRoots() {
+    final sep = Platform.pathSeparator;
+    final local = _environment['LOCALAPPDATA'] ?? '';
+    final roots = <String>[];
+    for (final base in [
+      _environment['PROGRAMFILES'] ?? '',
+      _environment['PROGRAMFILES(X86)'] ?? '',
+    ]) {
+      if (base.isEmpty) continue;
+      roots.add('$base${sep}Antigravity');
+      roots.add('$base${sep}Antigravity IDE');
+    }
+    if (local.isNotEmpty) {
+      roots.addAll([
+        '$local${sep}Programs${sep}Antigravity',
+        '$local${sep}Programs${sep}Antigravity IDE',
+        '$local${sep}Antigravity',
+        '$local${sep}Antigravity IDE',
+        '$local${sep}agy${sep}bin',
+        '$local${sep}agy',
+      ]);
+    }
+    return roots;
+  }
+
   static List<String> _defaultRunningExecutables() =>
       Platform.isWindows ? win32.runningExecutables() : const [];
+
+  static Future<bool> _defaultStartProcess(
+    String executable,
+    List<String> arguments,
+    Map<String, String> environment,
+  ) async {
+    await Process.start(
+      executable,
+      arguments,
+      environment: environment,
+      mode: ProcessStartMode.detached,
+    );
+    return true;
+  }
 
   static Future<void> _defaultStopProcesses() async {
     if (!Platform.isWindows) return;

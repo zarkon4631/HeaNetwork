@@ -258,6 +258,7 @@ abstract class AppStateBase extends ChangeNotifier {
     required String clashSecret,
     int? mixedPort,
     int? xrayPort,
+    int? antigravityPort,
     bool plainRouting = false,
     String? tunStackOverride,
   });

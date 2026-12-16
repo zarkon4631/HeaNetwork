@@ -3,6 +3,13 @@
 Раздел версии публикуется как описание релиза и показывается в приложении
 в блоке «Что нового», поэтому здесь простой текст без оформления.
 
+## 1.0.32
+
+- Автономный прокси Antigravity переведён с WinTUN на локальный loopback-прокси (127.0.0.1:2081): при запуске и выходе HeaNetwork таблица маршрутизации Windows больше не меняется, права администратора для Antigravity не требуются, а онлайн-игры и остальные приложения не разрывают соединения.
+- На вкладке «Antigravity» добавлена кнопка запуска Antigravity с локальным прокси (передаёт флаги Chromium и переменные HTTP_PROXY/HTTPS_PROXY только процессу Antigravity и его Language Server) и копирование локального адреса прокси.
+
+English: switched standalone Antigravity proxy from WinTUN to a local loopback proxy (127.0.0.1:2081) so starting or exiting HeaNetwork no longer alters Windows routes, requires administrator rights for Antigravity, or drops online game sessions and other apps. Added a button on the Antigravity tab to launch Antigravity with the local proxy (passing Chromium flags and process-only HTTP_PROXY/HTTPS_PROXY to Antigravity and its Language Server) along with a copy action for the local proxy address.
+
 ## 1.0.31
 
 - Убран встроенный SSH/SFTP-клиент вместе с вкладкой, настройками, ассоциациями файлов .heassh и лишними зависимостями (dartssh2, xterm).

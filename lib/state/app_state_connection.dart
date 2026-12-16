@@ -63,6 +63,9 @@ mixin AppStateConnection on AppStateBase {
   /// Antigravity (either standalone or alongside the main VPN).
   AntigravityProxy? activeAntigravityProxy;
 
+  /// Local loopback port (`127.0.0.1:<port>`) serving Antigravity without TUN.
+  int? activeAntigravityPort;
+
   /// Last error from starting or running the standalone Antigravity proxy.
   String? antigravityError;
 
@@ -83,9 +86,8 @@ mixin AppStateConnection on AppStateBase {
   bool get antigravityProxyRunning =>
       core.status == CoreStatus.running &&
       activeAntigravityProxy != null &&
-      (coreRole == CoreRole.antigravity ||
-          (coreRole == CoreRole.vpn &&
-              (activeMode == ConnectionMode.tun || elevated)));
+      activeAntigravityPort != null &&
+      (coreRole == CoreRole.antigravity || coreRole == CoreRole.vpn);
 
   /// Whether the standalone Antigravity proxy is starting or stopping.
   bool get antigravityProxyBusy =>
@@ -96,9 +98,12 @@ mixin AppStateConnection on AppStateBase {
   bool get antigravityStandaloneRunning =>
       coreRole == CoreRole.antigravity && core.status == CoreStatus.running;
 
-  /// Transparent per-process Antigravity routing on Windows uses a TUN adapter,
-  /// which requires administrator rights.
-  bool get antigravityNeedsElevation => isWindows && !elevated;
+  int _preferredAntigravityPort([int? avoid]) {
+    final used = avoid ?? settings.mixedPort;
+    return used == antigravityLocalPort
+        ? antigravityLocalPort + 1
+        : antigravityLocalPort;
+  }
 
   void _onCoreLine(String line) {
     if (logHintOf(line) != LogHint.reality) return;
@@ -171,13 +176,8 @@ mixin AppStateConnection on AppStateBase {
     }
     if (isWindows &&
         settings.hasActiveAntigravityProxy &&
-        elevated &&
         core.status == CoreStatus.stopped) {
-      try {
-        await startAntigravityProxy();
-      } on ElevationRequired {
-        // Never raise a UAC prompt unasked at startup.
-      }
+      await startAntigravityProxy();
     }
     unawaited(updater.clearInstalled(paths.downloads, appVersion));
     if (settings.checkUpdates) unawaited(checkForUpdate(silent: true));
@@ -212,6 +212,7 @@ mixin AppStateConnection on AppStateBase {
     required String clashSecret,
     int? mixedPort,
     int? xrayPort,
+    int? antigravityPort,
     bool plainRouting = false,
     String? tunStackOverride,
   }) =>
@@ -240,6 +241,7 @@ mixin AppStateConnection on AppStateBase {
           appPath: isWindows && Platform.isWindows ? Platform.resolvedExecutable : null,
           xrayPort: xrayPort,
           mixedPort: mixedPort,
+          antigravityPort: antigravityPort,
           ruleSets: plainRouting ? const {} : ruleSets,
           logFile: isAndroid ? paths.coreLog.path : null,
         ),
@@ -366,6 +368,7 @@ mixin AppStateConnection on AppStateBase {
       if (gen != _connectGen) return;
       coreRole = CoreRole.none;
       activeAntigravityProxy = null;
+      activeAntigravityPort = null;
     }
     if (core.status == CoreStatus.stopping) {
       // A connect that lands while the core is stopping would otherwise be
@@ -380,6 +383,9 @@ mixin AppStateConnection on AppStateBase {
       final mixedPort = await freeTcpPort(settings.mixedPort);
       final clashPort = await freeTcpPort();
       final xrayPort = profile.viaXray ? await freeTcpPort() : null;
+      final agPort = isWindows && settings.hasActiveAntigravityProxy
+          ? await freeTcpPort(_preferredAntigravityPort(mixedPort))
+          : null;
       final secret = newApiSecret();
       // The config of this connection, as the settings are when it is asked
       // for; [plain] leaves the routing rules out of it, [stack] builds it
@@ -390,6 +396,7 @@ mixin AppStateConnection on AppStateBase {
               clashSecret: secret,
               mixedPort: mixedPort,
               xrayPort: xrayPort,
+              antigravityPort: agPort,
               plainRouting: plain,
               tunStackOverride: stack);
 
@@ -402,6 +409,7 @@ mixin AppStateConnection on AppStateBase {
           isWindows && settings.hasActiveAntigravityProxy
               ? settings.parsedAntigravityProxy
               : null;
+      activeAntigravityPort = agPort;
       antigravityError = null;
       await _startDespiteRouting(config);
       await _leaveDeafStack(config, gen);
@@ -431,6 +439,7 @@ mixin AppStateConnection on AppStateBase {
       activeMode = null;
       activeMixedPort = null;
       activeAntigravityProxy = null;
+      activeAntigravityPort = null;
       coreRole = CoreRole.none;
       // The core came up and a later step failed: it does not stay up behind
       // the error, with the system half pointed at it.
@@ -438,7 +447,6 @@ mixin AppStateConnection on AppStateBase {
       if (gen == _connectGen &&
           isWindows &&
           settings.hasActiveAntigravityProxy &&
-          elevated &&
           core.status == CoreStatus.stopped) {
         unawaited(_startAntigravityInternal());
       }
@@ -538,9 +546,10 @@ mixin AppStateConnection on AppStateBase {
   /// accepting connections, and a connection made into it gets nowhere.
   Future<bool> _tunnelTakesNothing() async {
     final check = tunnelCheck;
-    final hasTun = settings.mode == ConnectionMode.tun ||
-        (settings.hasActiveAntigravityProxy && elevated);
-    if (check == null || !isWindows || !hasTun || settings.tunStack == 'gvisor') {
+    if (check == null ||
+        !isWindows ||
+        settings.mode != ConnectionMode.tun ||
+        settings.tunStack == 'gvisor') {
       return false;
     }
     return !await check();
@@ -565,6 +574,7 @@ mixin AppStateConnection on AppStateBase {
     activeMode = null;
     activeMixedPort = null;
     activeAntigravityProxy = null;
+    activeAntigravityPort = null;
     coreRole = CoreRole.none;
     pendingRestart = false;
     if (isAndroid) {
@@ -588,7 +598,6 @@ mixin AppStateConnection on AppStateBase {
     if (keepAntigravity &&
         isWindows &&
         settings.hasActiveAntigravityProxy &&
-        elevated &&
         gen == _connectGen) {
       await _startAntigravityInternal();
     }
@@ -653,13 +662,11 @@ mixin AppStateConnection on AppStateBase {
     AntigravityProxy proxy, {
     required int clashPort,
     required String clashSecret,
-    String? tunStackOverride,
+    required int antigravityPort,
   }) =>
       buildAntigravityProxyConfig(
         proxy: proxy,
-        settings: tunStackOverride == null
-            ? settings
-            : (AppSettings.fromJson(settings.toJson())..tunStack = tunStackOverride),
+        settings: settings,
         env: BuildEnv(
           platform: platform,
           ruleSetDir: paths.ruleSets.path.replaceAll('\\', '/'),
@@ -669,6 +676,7 @@ mixin AppStateConnection on AppStateBase {
           elevated: elevated,
           corePath: paths.corePath,
           appPath: isWindows && Platform.isWindows ? Platform.resolvedExecutable : null,
+          antigravityPort: antigravityPort,
         ),
       );
 
@@ -676,7 +684,6 @@ mixin AppStateConnection on AppStateBase {
   /// VPN is disconnected, or reconnects the live VPN so it picks up changes.
   Future<void> startAntigravityProxy() async {
     if (!isWindows || !settings.hasActiveAntigravityProxy) return;
-    if (!elevated) throw ElevationRequired();
     if (isConnected) {
       if (activeAntigravityProxy != settings.parsedAntigravityProxy) {
         await reconnect();
@@ -689,7 +696,7 @@ mixin AppStateConnection on AppStateBase {
 
   Future<void> _startAntigravityInternal() async {
     final proxy = settings.parsedAntigravityProxy;
-    if (!isWindows || !settings.hasActiveAntigravityProxy || proxy == null || !elevated) {
+    if (!isWindows || !settings.hasActiveAntigravityProxy || proxy == null) {
       return;
     }
     final gen = ++_antigravityGen;
@@ -715,59 +722,45 @@ mixin AppStateConnection on AppStateBase {
       activeAntigravityProxy = proxy;
       notifyListeners();
 
+      final agPort = await freeTcpPort(_preferredAntigravityPort());
       final clashPort = await freeTcpPort();
       final secret = newApiSecret();
-      Map<String, dynamic> config({String? stack}) => _antigravityConfigFor(
-            proxy,
-            clashPort: clashPort,
-            clashSecret: secret,
-            tunStackOverride: stack,
-          );
       if (gen != _antigravityGen) throw CoreCancelled();
 
-      await _startCore(config());
+      activeAntigravityPort = agPort;
+      await _startCore(
+        _antigravityConfigFor(
+          proxy,
+          clashPort: clashPort,
+          clashSecret: secret,
+          antigravityPort: agPort,
+        ),
+      );
       if (gen != _antigravityGen) throw CoreCancelled();
-
-      final check = tunnelCheck;
-      if (check != null && settings.tunStack != 'gvisor' && !await check()) {
-        if (gen != _antigravityGen) throw CoreCancelled();
-        var better = false;
-        try {
-          await core.stop();
-          if (gen != _antigravityGen) throw CoreCancelled();
-          coreRole = CoreRole.antigravity;
-          activeAntigravityProxy = proxy;
-          await _startCore(config(stack: 'gvisor'));
-          better = await check();
-        } finally {
-          if (better) {
-            stackSwitched = true;
-            settings.tunStack = 'gvisor';
-            configRevision++;
-            unawaited(store.saveSettings());
-          }
-        }
-      }
     } on CoreCancelled {
       if (coreRole == CoreRole.antigravity && core.status != CoreStatus.running) {
         coreRole = CoreRole.none;
         activeAntigravityProxy = null;
+        activeAntigravityPort = null;
       }
     } on CoreStartTimeout catch (e) {
       antigravityError = '$errorStartTimeout${e.limit.inSeconds}';
       coreRole = CoreRole.none;
       activeAntigravityProxy = null;
+      activeAntigravityPort = null;
       if (core.status == CoreStatus.running) await core.stop();
     } on CoreException catch (e) {
       antigravityError = e.message;
       coreRole = CoreRole.none;
       activeAntigravityProxy = null;
+      activeAntigravityPort = null;
       if (core.status == CoreStatus.running) await core.stop();
     } on Object catch (e) {
       debugPrint('HeaNetwork: antigravity proxy failed: $e');
       antigravityError = '$e';
       coreRole = CoreRole.none;
       activeAntigravityProxy = null;
+      activeAntigravityPort = null;
       if (core.status == CoreStatus.running) await core.stop();
     } finally {
       if (identical(_antigravityOp, done.future)) _antigravityOp = null;
@@ -786,6 +779,7 @@ mixin AppStateConnection on AppStateBase {
     if (coreRole == CoreRole.antigravity) {
       coreRole = CoreRole.none;
       activeAntigravityProxy = null;
+      activeAntigravityPort = null;
       notifyListeners();
     }
   }
@@ -795,7 +789,7 @@ mixin AppStateConnection on AppStateBase {
     if (!isWindows || isConnected || _connecting != null) return;
     final wanted =
         settings.hasActiveAntigravityProxy ? settings.parsedAntigravityProxy : null;
-    if (wanted == null || !elevated) {
+    if (wanted == null) {
       if (coreRole == CoreRole.antigravity) await stopAntigravityProxy();
       return;
     }
@@ -807,9 +801,8 @@ mixin AppStateConnection on AppStateBase {
   /// Saves and applies the dedicated Antigravity HTTP proxy.
   ///
   /// When [enabled] is true, [rawInput] must parse as an [AntigravityProxy]
-  /// (otherwise [FormatException] is thrown). On Windows without administrator
-  /// rights, settings are saved first and [ElevationRequired] is thrown so the
-  /// UI can offer to restart elevated and start the proxy immediately.
+  /// (otherwise [FormatException] is thrown). Starts a local loopback proxy
+  /// without creating a TUN adapter or requiring administrator rights.
   Future<void> applyAntigravityProxy(
     String rawInput, {
     required bool enabled,
@@ -822,11 +815,6 @@ mixin AppStateConnection on AppStateBase {
       antigravityError = null;
       configRevision++;
       await store.saveSettings();
-      if (isWindows && !elevated) {
-        if (isConnected) noteCoreChange();
-        notifyListeners();
-        throw ElevationRequired();
-      }
       notifyListeners();
       if (isConnected) {
         await reconnect();
@@ -862,7 +850,6 @@ mixin AppStateConnection on AppStateBase {
     } else if (value &&
         isWindows &&
         settings.hasActiveAntigravityProxy &&
-        elevated &&
         !isConnected &&
         core.status == CoreStatus.stopped) {
       unawaited(startAntigravityProxy());
@@ -961,6 +948,7 @@ mixin AppStateConnection on AppStateBase {
       if (coreRole == CoreRole.antigravity) {
         coreRole = CoreRole.none;
         activeAntigravityProxy = null;
+        activeAntigravityPort = null;
         if (core.lastError != null) antigravityError = core.lastError;
       } else {
         // The core died under us: do not leave the system pointing at it.
@@ -969,6 +957,7 @@ mixin AppStateConnection on AppStateBase {
         activeMode = null;
         activeMixedPort = null;
         activeAntigravityProxy = null;
+        activeAntigravityPort = null;
         coreRole = CoreRole.none;
         if (core.lastError != null) error = core.lastError;
       }

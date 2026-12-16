@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -26,6 +27,7 @@ class _AntigravityPageState extends State<AntigravityPage> {
   late final _patcher = widget.patcher ?? AntigravityPatcher();
   bool _obscureProxy = true;
   bool _applying = false;
+  bool _launching = false;
   bool _checking = false;
   bool _clientBusy = true;
   String? _inputError;
@@ -140,15 +142,27 @@ class _AntigravityPageState extends State<AntigravityPage> {
       if (_proxyController.text != parsed.raw) {
         _proxyController.text = parsed.raw;
       }
-    } on ElevationRequired {
-      _lastSynced = parsed.raw;
-      if (!mounted) return;
-      final restart = await showDialog<bool>(
+    } on FormatException {
+      if (mounted) setState(() => _inputError = s.antigravityProxyInvalid);
+    } finally {
+      if (mounted) setState(() => _applying = false);
+    }
+  }
+
+  Future<void> _launchAntigravity(int port) async {
+    if (_launching) return;
+    final s = S.of(context);
+    final running = _patcher.isAppRunning();
+    if (running) {
+      final confirmed = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          icon: const Icon(Icons.admin_panel_settings_outlined),
-          title: Text(s.needAdminTitle),
-          content: SizedBox(width: 420, child: Text(s.antigravityNeedAdminHint)),
+          icon: const Icon(Icons.rocket_launch_outlined),
+          title: Text(s.antigravityRestartTitle),
+          content: SizedBox(
+            width: 440,
+            child: Text(s.antigravityRestartConfirm),
+          ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
@@ -156,18 +170,25 @@ class _AntigravityPageState extends State<AntigravityPage> {
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: Text(s.restartAsAdmin),
+              child: Text(s.antigravityRestartAction),
             ),
           ],
         ),
       );
-      if (restart == true && mounted) {
-        await state.restartElevated(connect: state.isConnected);
-      }
-    } on FormatException {
-      if (mounted) setState(() => _inputError = s.antigravityProxyInvalid);
+      if (confirmed != true || !mounted) return;
+    }
+    setState(() => _launching = true);
+    try {
+      final ok = await _patcher.launchWithProxy(port, restartIfRunning: running);
+      if (!mounted) return;
+      showSnack(
+        context,
+        ok ? s.antigravityLaunched(port) : s.antigravityClientNotFound,
+      );
+    } on Object catch (e) {
+      if (mounted) showSnack(context, '$e');
     } finally {
-      if (mounted) setState(() => _applying = false);
+      if (mounted) setState(() => _launching = false);
     }
   }
 
@@ -237,8 +258,8 @@ class _AntigravityPageState extends State<AntigravityPage> {
     final typedProxy = AntigravityProxy.tryParse(_proxyController.text);
     final dedicatedEnabled = st.antigravityProxyEnabled && savedProxy != null;
     final proxyRunning = state.antigravityProxyRunning;
+    final localPort = state.activeAntigravityPort;
     final proxyBusy = _applying || state.antigravityProxyBusy;
-    final needsAdmin = dedicatedEnabled && state.antigravityNeedsElevation;
     final hasChanged =
         typedProxy != null &&
         (!dedicatedEnabled || typedProxy != savedProxy);
@@ -258,24 +279,19 @@ class _AntigravityPageState extends State<AntigravityPage> {
         statusColor = scheme.primary;
         statusTitle = s.antigravityProxyConnecting;
         statusSubtitle = savedProxy.endpoint;
-      } else if (needsAdmin) {
-        statusIcon = Icons.admin_panel_settings_outlined;
-        statusColor = scheme.tertiary;
-        statusTitle = s.needAdminTitle;
-        statusSubtitle = savedProxy.endpoint;
       } else if (state.antigravityError != null) {
         statusIcon = Icons.error_outline_rounded;
         statusColor = scheme.error;
         statusTitle = s.antigravityProxyError;
         statusSubtitle = state.antigravityError!;
-      } else if (proxyRunning) {
+      } else if (proxyRunning && localPort != null) {
         statusIcon = Icons.vpn_lock_rounded;
         statusColor = scheme.primary;
         statusTitle = s.antigravityProxyActive;
         final modeLabel = vpnConnected
             ? s.antigravityProxyWithVpn
             : s.antigravityProxyStandalone;
-        statusSubtitle = '${savedProxy.endpoint} · $modeLabel';
+        statusSubtitle = '${savedProxy.endpoint} · 127.0.0.1:$localPort · $modeLabel';
       } else {
         statusIcon = Icons.cloud_off_outlined;
         statusColor = scheme.onSurfaceVariant;
@@ -315,19 +331,41 @@ class _AntigravityPageState extends State<AntigravityPage> {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
-              if (needsAdmin) ...[
+              if (dedicatedEnabled && proxyRunning && localPort != null) ...[
                 _Notice(
-                  icon: Icons.admin_panel_settings_outlined,
-                  color: scheme.tertiary,
-                  text: s.antigravityNeedAdminHint,
+                  icon: Icons.check_circle_outline_rounded,
+                  color: scheme.primary,
+                  text: s.antigravityLocalProxyHint(localPort),
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                  child: FilledButton.tonalIcon(
-                    onPressed: () =>
-                        state.restartElevated(connect: vpnConnected),
-                    icon: const Icon(Icons.admin_panel_settings_rounded, size: 18),
-                    label: Text(s.restartAsAdmin),
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      FilledButton.tonalIcon(
+                        onPressed: _launching
+                            ? null
+                            : () => _launchAntigravity(localPort),
+                        icon: _launching
+                            ? const SizedBox.square(
+                                dimension: 16,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.rocket_launch_outlined, size: 18),
+                        label: Text(s.antigravityLaunchAction),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: () {
+                          Clipboard.setData(
+                            ClipboardData(text: 'http://127.0.0.1:$localPort'),
+                          );
+                          showSnack(context, s.copied);
+                        },
+                        icon: const Icon(Icons.content_copy_rounded, size: 16),
+                        label: Text('http://127.0.0.1:$localPort'),
+                      ),
+                    ],
                   ),
                 ),
               ] else if (!dedicatedEnabled && !vpnConnected)

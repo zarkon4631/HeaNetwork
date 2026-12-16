@@ -12,7 +12,6 @@ import 'package:heanetwork/core/services/antigravity_patcher.dart';
 import 'package:heanetwork/core/services/core_controller.dart';
 import 'package:heanetwork/platform/windows/elevation.dart';
 import 'package:heanetwork/platform/windows/system_proxy.dart';
-import 'package:heanetwork/state/app_state.dart';
 import 'package:heanetwork/ui/antigravity_page.dart';
 import 'package:heanetwork/ui/shell.dart';
 
@@ -515,8 +514,15 @@ void main() {
         expect(state.antigravityProxyRunning, isTrue,
             reason: 'error=${state.antigravityError}, role=${state.coreRole}, core=${core.status}');
         expect(state.isConnected, isFalse);
+        expect(state.activeAntigravityPort, isNotNull);
         expect(find.text('HTTP-прокси подключён'), findsOneWidget);
-        expect(find.text('111.11.123.11:2443 · без VPN'), findsOneWidget);
+        expect(
+          find.text(
+            '111.11.123.11:2443 · 127.0.0.1:${state.activeAntigravityPort} · без VPN',
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('Запустить Antigravity с прокси'), findsOneWidget);
         // Credentials must never appear in any status tile.
         expect(
           find.descendant(
@@ -663,72 +669,40 @@ void main() {
         expect(result.exitCode, 0, reason: '$name: ${result.stderr}');
       }
 
-      // 1. Standalone Antigravity-only TUN config (main VPN off).
+      // 1. Standalone Antigravity loopback proxy config (main VPN off, NO TUN).
       final standalone = buildAntigravityProxyConfig(
         proxy: proxy,
         settings: settings,
         env: env,
       );
-      expect((standalone['route'] as Map)['final'], tagDirect);
+      final standaloneInbounds = (standalone['inbounds'] as List)
+          .cast<Map<String, dynamic>>();
+      expect(standaloneInbounds.any((i) => i['type'] == 'tun'), isFalse);
       expect(
-        ((standalone['outbounds'] as List).first as Map)['tag'],
-        tagDirect,
+        standaloneInbounds.single,
+        {
+          'type': 'mixed',
+          'tag': tagAntigravityIn,
+          'listen': '127.0.0.1',
+          'listen_port': antigravityLocalPort,
+        },
       );
-      expect(
-        ((standalone['inbounds'] as List).first as Map)['strict_route'],
-        isFalse,
-      );
+      expect((standalone['route'] as Map)['final'], tagAntigravityProxy);
+      expect((standalone['dns'] as Map)['final'], tagDnsAntigravity);
       final standaloneRules = rulesOf(standalone, 'route');
       expect(
         standaloneRules.any(
-          (r) => r['ip_version'] == 6 && r['action'] == 'reject' && r.length == 2,
-        ),
-        isFalse,
-        reason: 'standalone Antigravity must not reject IPv6 for non-Antigravity apps',
-      );
-      final sniffIdx = standaloneRules.indexWhere((r) => r['action'] == 'sniff');
-      final bypassIpIdx = standaloneRules.indexWhere(
-        (r) =>
-            (r['ip_cidr'] as List?)?.contains('111.11.123.11/32') == true &&
-            r['outbound'] == tagDirect,
-      );
-      final bypassAppIdx = standaloneRules.indexWhere(
-        (r) =>
-            (r['process_path'] as List?)?.contains(env.appPath) == true &&
-            r['outbound'] == tagDirect,
-      );
-      expect(bypassIpIdx, greaterThanOrEqualTo(0));
-      expect(bypassAppIdx, greaterThanOrEqualTo(0));
-      expect(bypassIpIdx, lessThan(sniffIdx));
-      expect(bypassAppIdx, lessThan(sniffIdx));
-      expect(
-        standaloneRules.any(
-          (r) => r['outbound'] == tagAntigravityProxy && hasDomain(r),
+          (r) => r['ip_is_private'] == true && r['outbound'] == tagDirect,
         ),
         isTrue,
       );
       expect(
-        rulesOf(standalone, 'dns').singleWhere(hasDomain)['server'],
-        tagDnsAntigravity,
+        standaloneRules.any(
+          (r) => r['network'] == 'udp' && r['action'] == 'reject',
+        ),
+        isTrue,
       );
       await checkWithCore('standalone', standalone);
-
-      // Domain-based Antigravity proxy gets a direct bypass rule too.
-      final domainProxyCfg = buildAntigravityProxyConfig(
-        proxy: AntigravityProxy.tryParse('u:p@proxy.example.com:8080')!,
-        settings: settings,
-        env: env,
-      );
-      final domainRules = rulesOf(domainProxyCfg, 'route');
-      expect(
-        domainRules.indexWhere(
-          (r) =>
-              (r['domain'] as List?)?.contains('proxy.example.com') == true &&
-              r['outbound'] == tagDirect,
-        ),
-        lessThan(domainRules.indexWhere((r) => r['action'] == 'sniff')),
-      );
-      await checkWithCore('standalone_domain', domainProxyCfg);
 
       // 2. Hybrid TUN VPN + dedicated Antigravity HTTP proxy.
       final hybridTun = buildConfig(
@@ -737,6 +711,10 @@ void main() {
         routing: RoutingSettings(),
         env: env,
       );
+      final tunInbounds = (hybridTun['inbounds'] as List)
+          .cast<Map<String, dynamic>>();
+      expect(tunInbounds.any((i) => i['tag'] == tagAntigravityIn), isTrue);
+      expect(tunInbounds.any((i) => i['type'] == 'tun'), isTrue);
       final outTags = (hybridTun['outbounds'] as List)
           .cast<Map<String, dynamic>>()
           .map((o) => o['tag'])
@@ -748,44 +726,29 @@ void main() {
         )['outbound'],
         tagAntigravityProxy,
       );
+      expect(
+        rulesOf(hybridTun, 'route').any(
+          (r) =>
+              r['inbound'] == tagAntigravityIn &&
+              r['outbound'] == tagAntigravityProxy,
+        ),
+        isTrue,
+      );
       await checkWithCore('hybrid_tun', hybridTun);
 
-      // 3. Hybrid System Proxy VPN + Antigravity-only TUN (elevated).
+      // 3. Hybrid System Proxy VPN + Antigravity loopback proxy (NO TUN at all).
       final sysSettings = AppSettings.fromJson(settings.toJson())
         ..mode = ConnectionMode.systemProxy;
       final hybridSys = buildConfig(
         profile: parseLink(sampleLinks['vless-reality-vision']!),
         settings: sysSettings,
-        routing: RoutingSettings(
-          apps: [
-            AppRule(
-              name: 'Other App',
-              processName: 'other.exe',
-              action: RouteAction.proxy,
-            ),
-          ],
-          domains: [
-            DomainRule(
-              kind: DomainRuleKind.domainSuffix,
-              value: 'example.org',
-              action: RouteAction.proxy,
-            ),
-          ],
-        ),
+        routing: RoutingSettings(),
         env: env,
       );
       final inbounds = (hybridSys['inbounds'] as List).cast<Map<String, dynamic>>();
-      expect(inbounds.any((i) => i['type'] == 'mixed'), isTrue);
-      expect(inbounds.any((i) => i['type'] == 'tun' && i['strict_route'] == false), isTrue);
-      final sysRules = rulesOf(hybridSys, 'route');
-      final tunDirectIdx = sysRules.indexWhere(
-        (r) => r['inbound'] == 'tun-in' && r['outbound'] == tagDirect,
-      );
-      final userDomainIdx = sysRules.indexWhere(
-        (r) => (r['domain_suffix'] as List?)?.contains('example.org') == true,
-      );
-      expect(tunDirectIdx, greaterThanOrEqualTo(0));
-      expect(userDomainIdx, greaterThan(tunDirectIdx));
+      expect(inbounds.any((i) => i['tag'] == 'mixed-in'), isTrue);
+      expect(inbounds.any((i) => i['tag'] == tagAntigravityIn), isTrue);
+      expect(inbounds.any((i) => i['type'] == 'tun'), isFalse);
       await checkWithCore('hybrid_sys', hybridSys);
     }, testOn: 'windows');
 
@@ -892,22 +855,29 @@ void main() {
       expect(blocked.error, isNull);
     });
 
-    test('auto-starts on init without VPN and stays independent of VPN toggle', () async {
+    test('auto-starts on init without VPN or elevation and stays independent of VPN toggle', () async {
       final core = FakeCore();
-      final state = makeState(core: core, elevated: true);
+      final state = makeState(core: core, elevated: false);
       state.settings
-        ..mode = ConnectionMode.tun
+        ..mode = ConnectionMode.systemProxy
         ..antigravityEnabled = true
         ..antigravityProxy = sample
         ..antigravityProxyEnabled = true;
 
-      // Launch: standalone Antigravity starts immediately while main VPN stays OFF.
+      // Launch: standalone Antigravity starts immediately without admin or TUN.
       await state.init();
       expect(state.antigravityProxyRunning, isTrue);
       expect(state.antigravityStandaloneRunning, isTrue);
+      expect(state.activeAntigravityPort, isNotNull);
       expect(state.isConnected, isFalse);
       expect(state.status, CoreStatus.stopped);
-      expect((core.lastConfig!['route'] as Map)['final'], tagDirect);
+      expect(
+        (core.lastConfig!['inbounds'] as List)
+            .cast<Map<String, dynamic>>()
+            .any((i) => i['type'] == 'tun'),
+        isFalse,
+      );
+      expect((core.lastConfig!['route'] as Map)['final'], tagAntigravityProxy);
 
       // Connect main VPN: upgrades cleanly to hybrid config carrying both outbounds.
       await state.connect();
@@ -915,6 +885,7 @@ void main() {
       expect(state.status, CoreStatus.running);
       expect(state.antigravityProxyRunning, isTrue);
       expect(state.antigravityStandaloneRunning, isFalse);
+      expect(state.activeAntigravityPort, isNotNull);
       final outTags = (core.lastConfig!['outbounds'] as List)
           .cast<Map<String, dynamic>>()
           .map((o) => o['tag'])
@@ -927,15 +898,16 @@ void main() {
       expect(state.status, CoreStatus.stopped);
       expect(state.antigravityProxyRunning, isTrue);
       expect(state.antigravityStandaloneRunning, isTrue);
-      expect((core.lastConfig!['route'] as Map)['final'], tagDirect);
+      expect((core.lastConfig!['route'] as Map)['final'], tagAntigravityProxy);
 
       // App exit (keepAntigravity: false): tears down core completely.
       await state.disconnect(keepAntigravity: false);
       expect(state.antigravityProxyRunning, isFalse);
+      expect(state.activeAntigravityPort, isNull);
       expect(core.status, CoreStatus.stopped);
     });
 
-    test('elevation policy requests admin rights when Antigravity proxy is active', () {
+    test('elevation policy does not request admin rights for Antigravity proxy alone', () {
       final settings = AppSettings(
         mode: ConnectionMode.systemProxy,
         antigravityEnabled: true,
@@ -948,7 +920,7 @@ void main() {
           elevated: false,
           args: const [],
         ),
-        isTrue,
+        isFalse,
       );
       expect(
         shouldElevateOnLaunch(
@@ -956,27 +928,57 @@ void main() {
           elevated: false,
           args: const [Autostart.flag],
         ),
-        isTrue,
-      );
-      expect(
-        shouldElevateOnLaunch(
-          settings: settings,
-          elevated: true,
-          args: const [],
-        ),
         isFalse,
       );
     });
 
-    test('without elevation saves proxy and throws ElevationRequired', () async {
-      final state = makeState(elevated: false);
+    test('applyAntigravityProxy works without elevation', () async {
+      final core = FakeCore();
+      final state = makeState(core: core, elevated: false);
       state.settings.antigravityEnabled = true;
-      await expectLater(
-        state.applyAntigravityProxy(sample, enabled: true),
-        throwsA(isA<ElevationRequired>()),
-      );
+      await state.applyAntigravityProxy(sample, enabled: true);
       expect(state.settings.antigravityProxy, sample);
       expect(state.settings.antigravityProxyEnabled, isTrue);
+      expect(state.antigravityProxyRunning, isTrue);
+      expect(state.activeAntigravityPort, isNotNull);
+    });
+
+    test('launchWithProxy passes Chromium flags and process-only proxy env', () async {
+      final install = Directory.systemTemp.createTempSync('hea_ag_launch_');
+      addTearDown(() => install.deleteSync(recursive: true));
+      final exe = File(
+        '${install.path}${Platform.pathSeparator}Antigravity.exe',
+      )..writeAsBytesSync(const [0]);
+      var stops = 0;
+      String? startedExe;
+      List<String>? startedArgs;
+      Map<String, String>? startedEnv;
+      final launcher = AntigravityPatcher(
+        environment: const {'PATH': 'C:\\Windows'},
+        runningExecutables: () => [exe.path],
+        stopProcesses: () async => stops++,
+        startProcess: (path, args, env) async {
+          startedExe = path;
+          startedArgs = args;
+          startedEnv = env;
+          return true;
+        },
+      );
+
+      final ok = await launcher.launchWithProxy(
+        2081,
+        installRoots: [install.path],
+      );
+      expect(ok, isTrue);
+      expect(stops, 1);
+      expect(startedExe, exe.path);
+      expect(
+        startedArgs,
+        contains('--proxy-server=http://127.0.0.1:2081'),
+      );
+      expect(startedEnv!['HTTP_PROXY'], 'http://127.0.0.1:2081');
+      expect(startedEnv!['HTTPS_PROXY'], 'http://127.0.0.1:2081');
+      expect(startedEnv!['NO_PROXY'], contains('127.0.0.1'));
     });
   });
 }
