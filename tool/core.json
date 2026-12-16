@@ -15,23 +15,23 @@
   "rule_sets": {
     "geosite-category-ru": {
       "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ru.srs",
-      "sha256": "767c150c9cdf53e231eb5f8801c022f0932edc420bbb2acac4381e3ed548ef96"
+      "sha256": "41a13f2a68d24a608ac4a1d5e4e2b8f54485900a549a70cd27c3fcbf2861e0a3"
     },
     "geoip-ru": {
       "url": "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-ru.srs",
-      "sha256": "55869c680cf6489991cbfdf62c2f5da77ea85bf571babddb6cd9c4941d84cbfa"
+      "sha256": "77bc1d9328af24e5e79cac3e0c6e6964695a7049c4d65e4beea858f0845595eb"
     },
     "geosite-google": {
       "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-google.srs",
-      "sha256": "67de78f83e73f406b7afa9c043797954d0e3c00b906a05d86b406a35f38a72d7"
+      "sha256": "f768416f8b07568a0f92ed004732f3ebec335240b75833839758a770f070bc7e"
     },
     "geosite-youtube": {
       "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-youtube.srs",
-      "sha256": "f83d78439f04b59796f51e16183be70b4e3af1bc8e38991791d90ac8940d0dfd"
+      "sha256": "39795888360308fe9d05bcaf55294ee36a62761b7c0eb86c0e837a59b3f439d3"
     },
     "geosite-category-ads-all": {
       "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs",
-      "sha256": "47dc2c27eb2a070b480883678b35efac7f3656f0c5f6e01c2e7284d63d22edbd"
+      "sha256": "2e4cb012fde154b548ec755396c8eb84f345664201ffb986f123216b3ac91969"
     }
   }
 }
