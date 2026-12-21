@@ -47,6 +47,7 @@ class AntigravityPatcher {
     Map<String, String>? environment,
     List<String> Function()? runningExecutables,
     Future<void> Function()? stopProcesses,
+    Future<void> Function(String? executable)? stopAstraProcesses,
     Future<bool> Function(
       String executable,
       List<String> arguments,
@@ -55,11 +56,13 @@ class AntigravityPatcher {
   })  : _environment = environment ?? Platform.environment,
         _runningExecutables = runningExecutables ?? _defaultRunningExecutables,
         _stopProcesses = stopProcesses ?? _defaultStopProcesses,
+        _stopAstraProcesses = stopAstraProcesses ?? _defaultStopAstraProcesses,
         _startProcess = startProcess ?? _defaultStartProcess;
 
   final Map<String, String> _environment;
   final List<String> Function() _runningExecutables;
   final Future<void> Function() _stopProcesses;
+  final Future<void> Function(String? executable) _stopAstraProcesses;
   final Future<bool> Function(
     String executable,
     List<String> arguments,
@@ -85,6 +88,91 @@ class AntigravityPatcher {
       'NO_PROXY': 'localhost,127.0.0.1,::1',
       'no_proxy': 'localhost,127.0.0.1,::1',
     };
+  }
+
+  /// Process-only proxy environment for Astra (`Astra.exe` reqwest + WebView2 UI).
+  static Map<String, String> astraProxyEnvironment(
+    int port, [
+    Map<String, String> base = const {},
+  ]) {
+    final url = 'http://127.0.0.1:$port';
+    final webviewArgs = proxyArguments(port).join(' ');
+    final existing =
+        (base['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] ?? '').trim();
+    return {
+      ...proxyEnvironment(port, base),
+      'ALL_PROXY': url,
+      'all_proxy': url,
+      'WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS': existing.isEmpty
+          ? webviewArgs
+          : '$existing $webviewArgs',
+    };
+  }
+
+  static bool _isAstraExecutableName(String lowerName) =>
+      lowerName == 'astra.exe' ||
+      lowerName == 'astraui.exe' ||
+      (lowerName.startsWith('astra-') && lowerName.endsWith('.exe'));
+
+  bool isAstraRunning() {
+    final sep = Platform.pathSeparator;
+    for (final executable in _runningExecutables()) {
+      final name = executable
+          .replaceAll('/', sep)
+          .split(sep)
+          .last
+          .toLowerCase();
+      if (_isAstraExecutableName(name)) return true;
+    }
+    return false;
+  }
+
+  String? findAstraExecutable({Iterable<String> installRoots = const []}) {
+    final sep = Platform.pathSeparator;
+    for (final executable in _runningExecutables()) {
+      final name = executable
+          .replaceAll('/', sep)
+          .split(sep)
+          .last
+          .toLowerCase();
+      if (name == 'astra.exe' && File(executable).existsSync()) {
+        return executable;
+      }
+      if (_isAstraExecutableName(name)) {
+        final sibling = File('${File(executable).parent.path}${sep}Astra.exe');
+        if (sibling.existsSync()) return sibling.path;
+      }
+    }
+    final roots = <String>[
+      ...installRoots,
+      ..._knownAstraInstallRoots(),
+    ];
+    for (final root in roots) {
+      if (root.isEmpty) continue;
+      final file = File('$root${sep}Astra.exe');
+      if (file.existsSync()) return file.path;
+    }
+    return null;
+  }
+
+  /// Launches Astra with process-only `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`
+  /// and WebView2 `--proxy-server` arguments pointing at `127.0.0.1:[port]`.
+  /// Returns false when `Astra.exe` cannot be found.
+  Future<bool> launchAstraWithProxy(
+    int port, {
+    bool restartIfRunning = true,
+    Iterable<String> installRoots = const [],
+  }) async {
+    final exe = findAstraExecutable(installRoots: installRoots);
+    if (exe == null) return false;
+    if (restartIfRunning && isAstraRunning()) {
+      await _stopAstraProcesses(exe);
+    }
+    return _startProcess(
+      exe,
+      const [],
+      astraProxyEnvironment(port, _environment),
+    );
   }
 
   bool isAppRunning() {
@@ -505,6 +593,26 @@ class AntigravityPatcher {
     return roots;
   }
 
+  List<String> _knownAstraInstallRoots() {
+    final sep = Platform.pathSeparator;
+    final local = _environment['LOCALAPPDATA'] ?? '';
+    final roots = <String>[];
+    if (local.isNotEmpty) {
+      roots.addAll([
+        '$local${sep}Programs${sep}Astra',
+        '$local${sep}Astra',
+      ]);
+    }
+    for (final base in [
+      _environment['PROGRAMFILES'] ?? '',
+      _environment['PROGRAMFILES(X86)'] ?? '',
+    ]) {
+      if (base.isEmpty) continue;
+      roots.add('$base${sep}Astra');
+    }
+    return roots;
+  }
+
   static List<String> _defaultRunningExecutables() =>
       Platform.isWindows ? win32.runningExecutables() : const [];
 
@@ -516,10 +624,44 @@ class AntigravityPatcher {
     await Process.start(
       executable,
       arguments,
+      workingDirectory: File(executable).parent.path,
       environment: environment,
       mode: ProcessStartMode.detached,
     );
     return true;
+  }
+
+  static Future<void> _defaultStopAstraProcesses(String? executable) async {
+    if (!Platform.isWindows) return;
+    if (executable != null && File(executable).existsSync()) {
+      try {
+        await Process.run(executable, const ['--stop'])
+            .timeout(const Duration(seconds: 5));
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      } on Object {
+        // Fall through to taskkill.
+      }
+    }
+    final sep = Platform.pathSeparator;
+    final stillRunning = win32.runningExecutables().any((p) {
+      final name = p.replaceAll('/', sep).split(sep).last.toLowerCase();
+      return _isAstraExecutableName(name);
+    });
+    if (!stillRunning) return;
+    for (final name in const [
+      'Astra.exe',
+      'astraui.exe',
+      'astra-island.exe',
+      'astra-avatar-engine.exe',
+      'astra-stt-sidecar.exe',
+      'astra-sherpa-sidecar.exe',
+      'astra-vox-sidecar.exe',
+      'astra-indexer.exe',
+      'astra-hook.exe',
+    ]) {
+      await Process.run('taskkill', ['/F', '/IM', name]);
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 500));
   }
 
   static Future<void> _defaultStopProcesses() async {

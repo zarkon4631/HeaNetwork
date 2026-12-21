@@ -92,6 +92,7 @@ void main() {
             false,
       );
       expect(process['outbound'], tagProxy);
+      expect(process['process_path_regex'], contains(astraProcessPattern));
       expect((enabled['route'] as Map)['find_process'], isTrue);
       expect((enabled['route'] as Map)['final'], tagDirect);
 
@@ -122,6 +123,27 @@ void main() {
         r'C:\Windsurf\resources\bin\language_server.exe',
       ]) {
         expect(pattern.hasMatch(other), isFalse, reason: other);
+      }
+
+      final astraPattern = RegExp(
+        astraProcessPattern.replaceFirst('(?i)', ''),
+        caseSensitive: false,
+      );
+      for (final path in [
+        r'C:\Users\u\AppData\Local\Programs\Astra\Astra.exe',
+        r'C:\Users\u\AppData\Local\Programs\Astra\astraui.exe',
+        r'C:\Users\u\AppData\Local\Programs\Astra\astra-island.exe',
+        r'C:\Users\u\AppData\Local\Programs\Astra\astra-avatar-engine.exe',
+        r'C:\Users\u\AppData\Local\Programs\Astra\astra-stt-sidecar.exe',
+      ]) {
+        expect(astraPattern.hasMatch(path), isTrue, reason: path);
+      }
+      for (final other in [
+        r'C:\Other\editor.exe',
+        r'C:\Games\astroneer.exe',
+        r'C:\Tools\my-astra.exe',
+      ]) {
+        expect(astraPattern.hasMatch(other), isFalse, reason: other);
       }
 
       final disabled = antigravityConfig(enabled: false);
@@ -523,6 +545,7 @@ void main() {
           findsOneWidget,
         );
         expect(find.text('Запустить Antigravity с прокси'), findsOneWidget);
+        expect(find.text('Запустить Astra с прокси'), findsOneWidget);
         // Credentials must never appear in any status tile.
         expect(
           find.descendant(
@@ -979,6 +1002,50 @@ void main() {
       expect(startedEnv!['HTTP_PROXY'], 'http://127.0.0.1:2081');
       expect(startedEnv!['HTTPS_PROXY'], 'http://127.0.0.1:2081');
       expect(startedEnv!['NO_PROXY'], contains('127.0.0.1'));
+    });
+
+    test('launchAstraWithProxy stops running Astra and passes proxy + WebView2 env', () async {
+      final install = Directory.systemTemp.createTempSync('hea_astra_launch_');
+      addTearDown(() => install.deleteSync(recursive: true));
+      final exe = File(
+        '${install.path}${Platform.pathSeparator}Astra.exe',
+      )..writeAsBytesSync(const [0]);
+      final uiExe = File(
+        '${install.path}${Platform.pathSeparator}astraui.exe',
+      )..writeAsBytesSync(const [0]);
+      String? stoppedExe;
+      String? startedExe;
+      List<String>? startedArgs;
+      Map<String, String>? startedEnv;
+      final launcher = AntigravityPatcher(
+        environment: const {'PATH': 'C:\\Windows'},
+        runningExecutables: () => [uiExe.path],
+        stopAstraProcesses: (path) async => stoppedExe = path,
+        startProcess: (path, args, env) async {
+          startedExe = path;
+          startedArgs = args;
+          startedEnv = env;
+          return true;
+        },
+      );
+
+      final ok = await launcher.launchAstraWithProxy(2081);
+      expect(ok, isTrue);
+      expect(stoppedExe, exe.path);
+      expect(startedExe, exe.path);
+      expect(startedArgs, isEmpty);
+      expect(startedEnv!['HTTP_PROXY'], 'http://127.0.0.1:2081');
+      expect(startedEnv!['HTTPS_PROXY'], 'http://127.0.0.1:2081');
+      expect(startedEnv!['ALL_PROXY'], 'http://127.0.0.1:2081');
+      expect(startedEnv!['NO_PROXY'], contains('127.0.0.1'));
+      expect(
+        startedEnv!['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'],
+        contains('--proxy-server=http://127.0.0.1:2081'),
+      );
+      expect(
+        startedEnv!['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'],
+        contains('--proxy-bypass-list='),
+      );
     });
   });
 }

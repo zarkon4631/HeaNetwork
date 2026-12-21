@@ -15,7 +15,7 @@
   "rule_sets": {
     "geosite-category-ru": {
       "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ru.srs",
-      "sha256": "41a13f2a68d24a608ac4a1d5e4e2b8f54485900a549a70cd27c3fcbf2861e0a3"
+      "sha256": "ce29af1056713c7581bf712f7ebf393613562004d2bb51a70b6372950011a0a7"
     },
     "geoip-ru": {
       "url": "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-ru.srs",

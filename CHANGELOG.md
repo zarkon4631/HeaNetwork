@@ -3,6 +3,13 @@
 Раздел версии публикуется как описание релиза и показывается в приложении
 в блоке «Что нового», поэтому здесь простой текст без оформления.
 
+## 1.0.33
+
+- Добавлена поддержка выделенного прокси для виртуального ассистента Astra рядом с Antigravity: кнопка запуска Astra с локальным прокси (127.0.0.1:2081) передаёт процессные переменные HTTP_PROXY/HTTPS_PROXY/ALL_PROXY, NO_PROXY для локального API и аргументы WebView2 без включения WinTUN и без изменения настроек Astra.
+- Процессы Astra (Astra.exe, astraui.exe, astra-*.exe) добавлены в правила маршрутизации и DNS при работе через основной VPN в режиме TUN.
+
+English: added dedicated proxy support for the Astra virtual assistant alongside Antigravity. The new launch button starts Astra with the local proxy (127.0.0.1:2081) using process-only HTTP_PROXY/HTTPS_PROXY/ALL_PROXY, NO_PROXY for its local API, and WebView2 proxy flags without WinTUN or modifying Astra settings. Astra processes (Astra.exe, astraui.exe, astra-*.exe) are also included in routing and DNS rules when the main VPN runs in TUN mode.
+
 ## 1.0.32
 
 - Автономный прокси Antigravity переведён с WinTUN на локальный loopback-прокси (127.0.0.1:2081): при запуске и выходе HeaNetwork таблица маршрутизации Windows больше не меняется, права администратора для Antigravity не требуются, а онлайн-игры и остальные приложения не разрывают соединения.

@@ -165,6 +165,14 @@ const antigravityDomains = [
 const antigravityProcessPattern =
     r'(?i)((^|[\\/])(Antigravity|Antigravity IDE|Antigravity CLI|agy|language_server_windows_x64)\.exe$|[\\/](Antigravity|Antigravity IDE|agy|\.gemini)[\\/](.*[\\/])?language_server\.exe$)';
 
+const astraProcessPattern =
+    r'(?i)(^|[\\/])(Astra|astraui|astra-[a-z0-9-]+)\.exe$';
+
+const antigravityProcessPatterns = [
+  antigravityProcessPattern,
+  astraProcessPattern,
+];
+
 /// The tunnel's own IPv4 address. The subnet deliberately differs from
 /// sing-box's default 172.19.0.1/30, which most other clients use.
 const tunAddress4 = '172.29.117.1/30';
@@ -646,10 +654,10 @@ class _Plan {
     if (antigravity) {
       if (antigravityUsesProxy) {
         // An HTTP proxy cannot carry UDP (e.g. QUIC/HTTP3); rejecting UDP
-        // makes Electron and Go fall back to TCP TLS over CONNECT immediately.
+        // makes Electron, WebView2 and Go fall back to TCP TLS over CONNECT immediately.
         rules.add({
           'network': 'udp',
-          'process_path_regex': [antigravityProcessPattern],
+          'process_path_regex': antigravityProcessPatterns,
           'action': 'reject',
         });
         rules.add({
@@ -658,7 +666,7 @@ class _Plan {
           'action': 'reject',
         });
         rules.add({
-          'process_path_regex': [antigravityProcessPattern],
+          'process_path_regex': antigravityProcessPatterns,
           'action': 'route',
           'outbound': tagAntigravityProxy,
         });
@@ -669,7 +677,7 @@ class _Plan {
         });
       } else {
         rules.add({
-          'process_path_regex': [antigravityProcessPattern],
+          'process_path_regex': antigravityProcessPatterns,
           ...routeTo(RouteAction.proxy),
         });
         rules.add({'domain': antigravityDomains, ...routeTo(RouteAction.proxy)});
@@ -767,7 +775,7 @@ class _Plan {
     if (antigravity) {
       final server = antigravityUsesProxy ? tagDnsAntigravity : tagDnsRemote;
       rules.add({
-        'process_path_regex': [antigravityProcessPattern],
+        'process_path_regex': antigravityProcessPatterns,
         'action': 'route',
         'server': server,
       });

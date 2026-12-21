@@ -531,8 +531,8 @@ class S {
   // ---- Antigravity (Windows only, opt-in)
   String get antigravityFeatureTitle => _t('Antigravity', 'Antigravity');
   String get antigravityFeatureHint => _t(
-      'Показывает вкладку для маршрутизации Antigravity через свой HTTP-прокси (даже без VPN) или через VPN',
-      'Shows a tab to route Antigravity through a dedicated HTTP proxy (even without VPN) or through the VPN');
+      'Показывает вкладку для маршрутизации Antigravity и Astra через свой HTTP-прокси (даже без VPN) или через VPN',
+      'Shows a tab to route Antigravity and Astra through a dedicated HTTP proxy (even without VPN) or through the VPN');
   String get antigravityStatus => _t('Доступ к Antigravity', 'Antigravity access');
   String get antigravityStatusHint => _t(
       'Сетевой доступ через выделенный HTTP-прокси (даже без VPN) или текущий VPN-сервер',
@@ -544,7 +544,9 @@ class S {
   String get antigravityProxyError => _t('Ошибка HTTP-прокси', 'HTTP proxy error');
   String get antigravityProxyStandalone => _t('без VPN', 'without VPN');
   String get antigravityProxyWithVpn => _t('независимо от VPN', 'independent of VPN');
-  String get antigravityProxySection => _t('HTTP-прокси для Antigravity', 'HTTP proxy for Antigravity');
+  String get antigravityProxySection => _t(
+      'HTTP-прокси для Antigravity и Astra',
+      'HTTP proxy for Antigravity & Astra');
   String get antigravityProxySectionHint => _t(
       'Работает сразу при запуске приложения и не пересекается с основным VPN. Оставьте выключенным для работы через VPN',
       'Starts automatically with the app and stays independent of the main VPN. Leave off to fall back to the main VPN');
@@ -560,19 +562,31 @@ class S {
   String get antigravityShowProxy => _t('Показать', 'Show');
   String get antigravityHideProxy => _t('Скрыть', 'Hide');
   String antigravityLocalProxyHint(int port) => _t(
-      'Локальный прокси 127.0.0.1:$port работает без TUN и не трогает маршруты Windows, игры и другие программы. Запустите Antigravity кнопкой ниже.',
-      'Local proxy 127.0.0.1:$port runs without TUN and does not touch Windows routes, games, or other apps. Launch Antigravity with the button below.');
+      'Локальный прокси 127.0.0.1:$port работает без TUN и не трогает маршруты Windows, игры и другие программы. Запустите Antigravity или Astra кнопками ниже.',
+      'Local proxy 127.0.0.1:$port runs without TUN and does not touch Windows routes, games, or other apps. Launch Antigravity or Astra with the buttons below.');
   String get antigravityLaunchAction =>
       _t('Запустить Antigravity с прокси', 'Launch Antigravity with proxy');
+  String get astraLaunchAction =>
+      _t('Запустить Astra с прокси', 'Launch Astra with proxy');
   String get antigravityRestartTitle =>
       _t('Перезапустить Antigravity?', 'Restart Antigravity?');
   String get antigravityRestartConfirm => _t(
       'Antigravity уже запущен. Сохраните работу — приложение будет перезапущено с локальным прокси.',
       'Antigravity is already running. Save your work — it will be restarted with the local proxy.');
+  String get astraRestartTitle =>
+      _t('Перезапустить Astra?', 'Restart Astra?');
+  String get astraRestartConfirm => _t(
+      'Astra уже запущена. Она будет перезапущена с локальным прокси.',
+      'Astra is already running. It will be restarted with the local proxy.');
   String get antigravityRestartAction => _t('Перезапустить', 'Restart');
   String antigravityLaunched(int port) => _t(
       'Antigravity запущен через 127.0.0.1:$port',
       'Antigravity launched via 127.0.0.1:$port');
+  String astraLaunched(int port) => _t(
+      'Astra запущена через 127.0.0.1:$port',
+      'Astra launched via 127.0.0.1:$port');
+  String get astraNotFound =>
+      _t('Astra не найдена', 'Astra was not found');
   String get antigravityActionProxy => _t('HTTP-прокси', 'HTTP proxy');
   String get antigravityDisconnected => _t('VPN не подключён', 'VPN is disconnected');
   String get antigravityConnectHint => _t(

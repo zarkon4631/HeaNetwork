@@ -27,7 +27,7 @@ class _AntigravityPageState extends State<AntigravityPage> {
   late final _patcher = widget.patcher ?? AntigravityPatcher();
   bool _obscureProxy = true;
   bool _applying = false;
-  bool _launching = false;
+  String? _launching;
   bool _checking = false;
   bool _clientBusy = true;
   String? _inputError;
@@ -149,19 +149,28 @@ class _AntigravityPageState extends State<AntigravityPage> {
     }
   }
 
-  Future<void> _launchAntigravity(int port) async {
-    if (_launching) return;
+  Future<void> _launchTarget({
+    required String id,
+    required int port,
+    required bool running,
+    required IconData icon,
+    required String restartTitle,
+    required String restartConfirm,
+    required String launchedMessage,
+    required String notFoundMessage,
+    required Future<bool> Function(bool restartIfRunning) launch,
+  }) async {
+    if (_launching != null) return;
     final s = S.of(context);
-    final running = _patcher.isAppRunning();
     if (running) {
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          icon: const Icon(Icons.rocket_launch_outlined),
-          title: Text(s.antigravityRestartTitle),
+          icon: Icon(icon),
+          title: Text(restartTitle),
           content: SizedBox(
             width: 440,
-            child: Text(s.antigravityRestartConfirm),
+            child: Text(restartConfirm),
           ),
           actions: [
             TextButton(
@@ -177,19 +186,48 @@ class _AntigravityPageState extends State<AntigravityPage> {
       );
       if (confirmed != true || !mounted) return;
     }
-    setState(() => _launching = true);
+    setState(() => _launching = id);
     try {
-      final ok = await _patcher.launchWithProxy(port, restartIfRunning: running);
+      final ok = await launch(running);
       if (!mounted) return;
-      showSnack(
-        context,
-        ok ? s.antigravityLaunched(port) : s.antigravityClientNotFound,
-      );
+      showSnack(context, ok ? launchedMessage : notFoundMessage);
     } on Object catch (e) {
       if (mounted) showSnack(context, '$e');
     } finally {
-      if (mounted) setState(() => _launching = false);
+      if (mounted) setState(() => _launching = null);
     }
+  }
+
+  Future<void> _launchAntigravity(int port) {
+    final s = S.of(context);
+    return _launchTarget(
+      id: 'antigravity',
+      port: port,
+      running: _patcher.isAppRunning(),
+      icon: Icons.rocket_launch_outlined,
+      restartTitle: s.antigravityRestartTitle,
+      restartConfirm: s.antigravityRestartConfirm,
+      launchedMessage: s.antigravityLaunched(port),
+      notFoundMessage: s.antigravityClientNotFound,
+      launch: (restart) =>
+          _patcher.launchWithProxy(port, restartIfRunning: restart),
+    );
+  }
+
+  Future<void> _launchAstra(int port) {
+    final s = S.of(context);
+    return _launchTarget(
+      id: 'astra',
+      port: port,
+      running: _patcher.isAstraRunning(),
+      icon: Icons.auto_awesome_outlined,
+      restartTitle: s.astraRestartTitle,
+      restartConfirm: s.astraRestartConfirm,
+      launchedMessage: s.astraLaunched(port),
+      notFoundMessage: s.astraNotFound,
+      launch: (restart) =>
+          _patcher.launchAstraWithProxy(port, restartIfRunning: restart),
+    );
   }
 
   Future<void> _disconnectProxy(AppState state, {bool clear = false}) async {
@@ -344,16 +382,28 @@ class _AntigravityPageState extends State<AntigravityPage> {
                     runSpacing: 8,
                     children: [
                       FilledButton.tonalIcon(
-                        onPressed: _launching
+                        onPressed: _launching != null
                             ? null
                             : () => _launchAntigravity(localPort),
-                        icon: _launching
+                        icon: _launching == 'antigravity'
                             ? const SizedBox.square(
                                 dimension: 16,
                                 child: CircularProgressIndicator(strokeWidth: 2),
                               )
                             : const Icon(Icons.rocket_launch_outlined, size: 18),
                         label: Text(s.antigravityLaunchAction),
+                      ),
+                      FilledButton.tonalIcon(
+                        onPressed: _launching != null
+                            ? null
+                            : () => _launchAstra(localPort),
+                        icon: _launching == 'astra'
+                            ? const SizedBox.square(
+                                dimension: 16,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.auto_awesome_outlined, size: 18),
+                        label: Text(s.astraLaunchAction),
                       ),
                       OutlinedButton.icon(
                         onPressed: () {
@@ -575,6 +625,14 @@ class _AntigravityPageState extends State<AntigravityPage> {
                 title: Text('Antigravity · agy.exe · Language Server'),
                 subtitle: Text(
                   'language_server.exe · language_server_windows_x64.exe',
+                ),
+              ),
+              const ListTile(
+                dense: true,
+                leading: Icon(Icons.auto_awesome_outlined, size: 20),
+                title: Text('Astra · astraui.exe'),
+                subtitle: Text(
+                  'astra-island.exe · astra-avatar-engine.exe · astra-*.exe',
                 ),
               ),
             ],
