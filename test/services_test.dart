@@ -330,7 +330,13 @@ void main() {
   group('windows system proxy', () {
     const key = r'Software\HeaNetworkTest\Proxy';
     tearDown(() {
-      for (final n in ['ProxyEnable', 'ProxyServer', 'ProxyOverride', 'HeaNetwork']) {
+      for (final n in [
+        'ProxyEnable',
+        'ProxyServer',
+        'ProxyOverride',
+        'AutoConfigURL',
+        'HeaNetwork',
+      ]) {
         RegistryValue(key, n).delete();
       }
       deleteRegistryKey(key);
@@ -371,6 +377,41 @@ void main() {
       SystemProxy(backup, keyPath: key, notify: false).restore();
       expect(const RegistryValue(key, 'ProxyEnable').readInt(), 0);
       expect(const RegistryValue(key, 'ProxyServer').read(), isNull);
+    });
+
+    test('enablePac sets AutoConfigURL without touching ProxyEnable and restores cleanly', () {
+      const enable = RegistryValue(key, 'ProxyEnable');
+      const server = RegistryValue(key, 'ProxyServer');
+      const pac = RegistryValue(key, 'AutoConfigURL');
+      enable.writeInt(0);
+
+      final proxy =
+          SystemProxy(File('${tmp.path}/pac-backup.json'), keyPath: key, notify: false);
+      proxy.enablePac('http://127.0.0.1:45678/proxy.pac');
+      expect(proxy.isOurs, isTrue);
+      expect(enable.readInt(), 0);
+      expect(pac.readString(), 'http://127.0.0.1:45678/proxy.pac');
+
+      // Switching to full system proxy clears AutoConfigURL so PAC cannot bypass it.
+      proxy.enable(2080);
+      expect(enable.readInt(), 1);
+      expect(server.readString(), '127.0.0.1:2080');
+      expect(pac.read(), isNull);
+
+      // Switching back to PAC turns ProxyEnable back off and sets AutoConfigURL again.
+      proxy.enablePac('http://127.0.0.1:45679/proxy.pac');
+      expect(enable.readInt(), 0);
+      expect(pac.readString(), 'http://127.0.0.1:45679/proxy.pac');
+
+      proxy.restore();
+      expect(proxy.isOurs, isFalse);
+      expect(enable.readInt(), 0);
+      expect(pac.read(), isNull);
+
+      final script = buildDedicatedPacScript(2081);
+      expect(script, contains('gemini.google.com'));
+      expect(script, contains('PROXY 127.0.0.1:2081'));
+      expect(script, contains('return "DIRECT";'));
     });
 
     test('autostart writes and removes the Run entry', () {

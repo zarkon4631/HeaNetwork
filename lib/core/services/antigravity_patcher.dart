@@ -47,7 +47,7 @@ class AntigravityPatcher {
     Map<String, String>? environment,
     List<String> Function()? runningExecutables,
     Future<void> Function()? stopProcesses,
-    Future<void> Function(String? executable)? stopAstraProcesses,
+    Future<void> Function()? stopGeminiProcesses,
     Future<bool> Function(
       String executable,
       List<String> arguments,
@@ -56,13 +56,14 @@ class AntigravityPatcher {
   })  : _environment = environment ?? Platform.environment,
         _runningExecutables = runningExecutables ?? _defaultRunningExecutables,
         _stopProcesses = stopProcesses ?? _defaultStopProcesses,
-        _stopAstraProcesses = stopAstraProcesses ?? _defaultStopAstraProcesses,
+        _stopGeminiProcesses =
+            stopGeminiProcesses ?? _defaultStopGeminiProcesses,
         _startProcess = startProcess ?? _defaultStartProcess;
 
   final Map<String, String> _environment;
   final List<String> Function() _runningExecutables;
   final Future<void> Function() _stopProcesses;
-  final Future<void> Function(String? executable) _stopAstraProcesses;
+  final Future<void> Function() _stopGeminiProcesses;
   final Future<bool> Function(
     String executable,
     List<String> arguments,
@@ -90,8 +91,13 @@ class AntigravityPatcher {
     };
   }
 
-  /// Process-only proxy environment for Astra (`Astra.exe` reqwest + WebView2 UI).
-  static Map<String, String> astraProxyEnvironment(
+  /// Process-only proxy environment for Google Gemini Desktop (`Gemini.exe`
+  /// gRPC/Node helpers + `GeminiConnector.exe` curl/WebView2).
+  ///
+  /// Gemini explicitly rejects `--proxy-server` / `--proxy-pac-url` CLI flags,
+  /// so its Chromium NetworkService reads the domain-scoped Windows PAC URL
+  /// while helper processes honor these environment variables.
+  static Map<String, String> geminiProxyEnvironment(
     int port, [
     Map<String, String> base = const {},
   ]) {
@@ -103,18 +109,22 @@ class AntigravityPatcher {
       ...proxyEnvironment(port, base),
       'ALL_PROXY': url,
       'all_proxy': url,
+      'grpc_proxy': url,
+      'no_grpc_proxy': 'localhost,127.0.0.1,::1',
       'WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS': existing.isEmpty
           ? webviewArgs
           : '$existing $webviewArgs',
     };
   }
 
-  static bool _isAstraExecutableName(String lowerName) =>
-      lowerName == 'astra.exe' ||
-      lowerName == 'astraui.exe' ||
-      (lowerName.startsWith('astra-') && lowerName.endsWith('.exe'));
+  static bool _isGeminiExecutableName(String lowerName) => const {
+        'gemini.exe',
+        'geminiapplauncher.exe',
+        'geminiconnector.exe',
+        'geminicrashpadhandler.exe',
+      }.contains(lowerName);
 
-  bool isAstraRunning() {
+  bool isGeminiRunning() {
     final sep = Platform.pathSeparator;
     for (final executable in _runningExecutables()) {
       final name = executable
@@ -122,12 +132,12 @@ class AntigravityPatcher {
           .split(sep)
           .last
           .toLowerCase();
-      if (_isAstraExecutableName(name)) return true;
+      if (_isGeminiExecutableName(name)) return true;
     }
     return false;
   }
 
-  String? findAstraExecutable({Iterable<String> installRoots = const []}) {
+  String? findGeminiExecutable({Iterable<String> installRoots = const []}) {
     final sep = Platform.pathSeparator;
     for (final executable in _runningExecutables()) {
       final name = executable
@@ -135,43 +145,71 @@ class AntigravityPatcher {
           .split(sep)
           .last
           .toLowerCase();
-      if (name == 'astra.exe' && File(executable).existsSync()) {
-        return executable;
+      if (!_isGeminiExecutableName(name)) continue;
+      final file = File(executable);
+      final parent = file.parent;
+      // Prefer the root Gemini.exe launcher when the running binary lives
+      // inside a versioned `app-<ver>` folder.
+      final parentName = parent.uri.pathSegments
+          .where((s) => s.isNotEmpty)
+          .lastOrNull
+          ?.toLowerCase();
+      if (parentName != null && parentName.startsWith('app-')) {
+        final rootStub = File('${parent.parent.path}${sep}Gemini.exe');
+        if (rootStub.existsSync()) return rootStub.path;
       }
-      if (_isAstraExecutableName(name)) {
-        final sibling = File('${File(executable).parent.path}${sep}Astra.exe');
-        if (sibling.existsSync()) return sibling.path;
-      }
+      if (name == 'gemini.exe' && file.existsSync()) return executable;
+      final sibling = File('${parent.path}${sep}Gemini.exe');
+      if (sibling.existsSync()) return sibling.path;
     }
     final roots = <String>[
       ...installRoots,
-      ..._knownAstraInstallRoots(),
+      ..._knownGeminiInstallRoots(),
     ];
     for (final root in roots) {
       if (root.isEmpty) continue;
-      final file = File('$root${sep}Astra.exe');
-      if (file.existsSync()) return file.path;
+      final stub = File('$root${sep}Gemini.exe');
+      if (stub.existsSync()) return stub.path;
+      final dir = Directory(root);
+      if (!dir.existsSync()) continue;
+      final versions = dir
+          .listSync(followLinks: false)
+          .whereType<Directory>()
+          .where((d) {
+            final seg = d.uri.pathSegments
+                .where((s) => s.isNotEmpty)
+                .lastOrNull
+                ?.toLowerCase();
+            return seg != null && seg.startsWith('app-');
+          })
+          .toList()
+        ..sort((a, b) => b.path.compareTo(a.path));
+      for (final verDir in versions) {
+        final exe = File('${verDir.path}${sep}Gemini.exe');
+        if (exe.existsSync()) return exe.path;
+      }
     }
     return null;
   }
 
-  /// Launches Astra with process-only `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`
-  /// and WebView2 `--proxy-server` arguments pointing at `127.0.0.1:[port]`.
-  /// Returns false when `Astra.exe` cannot be found.
-  Future<bool> launchAstraWithProxy(
+  /// Launches Google Gemini Desktop with process-only proxy variables for its
+  /// helpers (without `--proxy-server`, which Gemini blocks at startup; its
+  /// Chromium network stack picks up HeaNetwork's domain-scoped Windows PAC).
+  /// Returns false when `Gemini.exe` cannot be found.
+  Future<bool> launchGeminiWithProxy(
     int port, {
     bool restartIfRunning = true,
     Iterable<String> installRoots = const [],
   }) async {
-    final exe = findAstraExecutable(installRoots: installRoots);
+    final exe = findGeminiExecutable(installRoots: installRoots);
     if (exe == null) return false;
-    if (restartIfRunning && isAstraRunning()) {
-      await _stopAstraProcesses(exe);
+    if (restartIfRunning && isGeminiRunning()) {
+      await _stopGeminiProcesses();
     }
     return _startProcess(
       exe,
       const [],
-      astraProxyEnvironment(port, _environment),
+      geminiProxyEnvironment(port, _environment),
     );
   }
 
@@ -593,14 +631,15 @@ class AntigravityPatcher {
     return roots;
   }
 
-  List<String> _knownAstraInstallRoots() {
+  List<String> _knownGeminiInstallRoots() {
     final sep = Platform.pathSeparator;
     final local = _environment['LOCALAPPDATA'] ?? '';
     final roots = <String>[];
     if (local.isNotEmpty) {
       roots.addAll([
-        '$local${sep}Programs${sep}Astra',
-        '$local${sep}Astra',
+        '$local${sep}Google${sep}Gemini',
+        '$local${sep}Programs${sep}Google${sep}Gemini',
+        '$local${sep}Programs${sep}Gemini',
       ]);
     }
     for (final base in [
@@ -608,7 +647,7 @@ class AntigravityPatcher {
       _environment['PROGRAMFILES(X86)'] ?? '',
     ]) {
       if (base.isEmpty) continue;
-      roots.add('$base${sep}Astra');
+      roots.add('$base${sep}Google${sep}Gemini');
     }
     return roots;
   }
@@ -631,37 +670,18 @@ class AntigravityPatcher {
     return true;
   }
 
-  static Future<void> _defaultStopAstraProcesses(String? executable) async {
+  static Future<void> _defaultStopGeminiProcesses() async {
     if (!Platform.isWindows) return;
-    if (executable != null && File(executable).existsSync()) {
-      try {
-        await Process.run(executable, const ['--stop'])
-            .timeout(const Duration(seconds: 5));
-        await Future<void>.delayed(const Duration(milliseconds: 500));
-      } on Object {
-        // Fall through to taskkill.
-      }
-    }
-    final sep = Platform.pathSeparator;
-    final stillRunning = win32.runningExecutables().any((p) {
-      final name = p.replaceAll('/', sep).split(sep).last.toLowerCase();
-      return _isAstraExecutableName(name);
-    });
-    if (!stillRunning) return;
+    // Stop the background launcher daemon first so it does not respawn Gemini.
     for (final name in const [
-      'Astra.exe',
-      'astraui.exe',
-      'astra-island.exe',
-      'astra-avatar-engine.exe',
-      'astra-stt-sidecar.exe',
-      'astra-sherpa-sidecar.exe',
-      'astra-vox-sidecar.exe',
-      'astra-indexer.exe',
-      'astra-hook.exe',
+      'GeminiAppLauncher.exe',
+      'Gemini.exe',
+      'GeminiConnector.exe',
+      'GeminiCrashpadHandler.exe',
     ]) {
       await Process.run('taskkill', ['/F', '/IM', name]);
     }
-    await Future<void>.delayed(const Duration(milliseconds: 500));
+    await Future<void>.delayed(const Duration(seconds: 1));
   }
 
   static Future<void> _defaultStopProcesses() async {

@@ -3,6 +3,14 @@
 Раздел версии публикуется как описание релиза и показывается в приложении
 в блоке «Что нового», поэтому здесь простой текст без оформления.
 
+## 1.0.34
+
+- Убрана поддержка Astra; вместо неё добавлена поддержка десктопного приложения Google Gemini рядом с Antigravity.
+- При включённом выделенном HTTP-прокси (без WinTUN и без влияния на игры и остальные программы) автоматически поднимается локальный PAC-скрипт только на домены Antigravity и Gemini (включая geminiweb-pa.clients6.google.com, robinfrontend-pa.googleapis.com, signaler-pa.clients6.google.com и speechs3proto2-pa.googleapis.com), а при отключении или выходе исходный AutoConfigURL восстанавливается.
+- Добавлены кнопка запуска Gemini с прокси и маршрутизация процессов Gemini (Gemini.exe, GeminiAppLauncher.exe, GeminiConnector.exe) в режиме TUN.
+
+English: replaced Astra support with the official Google Gemini desktop app alongside Antigravity. When the dedicated HTTP proxy is enabled (without WinTUN or affecting games and other apps), HeaNetwork automatically serves a domain-only PAC script for Antigravity and Gemini API domains (including geminiweb-pa.clients6.google.com, robinfrontend-pa.googleapis.com, signaler-pa.clients6.google.com, and speechs3proto2-pa.googleapis.com) and restores the previous AutoConfigURL on disconnect or exit. Added a Launch Gemini with proxy button and process routing for Gemini.exe, GeminiAppLauncher.exe, and GeminiConnector.exe in TUN mode.
+
 ## 1.0.33
 
 - Добавлена поддержка выделенного прокси для виртуального ассистента Astra рядом с Antigravity: кнопка запуска Astra с локальным прокси (127.0.0.1:2081) передаёт процессные переменные HTTP_PROXY/HTTPS_PROXY/ALL_PROXY, NO_PROXY для локального API и аргументы WebView2 без включения WinTUN и без изменения настроек Astra.

@@ -214,19 +214,19 @@ class _AntigravityPageState extends State<AntigravityPage> {
     );
   }
 
-  Future<void> _launchAstra(int port) {
+  Future<void> _launchGemini(int port) {
     final s = S.of(context);
     return _launchTarget(
-      id: 'astra',
+      id: 'gemini',
       port: port,
-      running: _patcher.isAstraRunning(),
+      running: _patcher.isGeminiRunning(),
       icon: Icons.auto_awesome_outlined,
-      restartTitle: s.astraRestartTitle,
-      restartConfirm: s.astraRestartConfirm,
-      launchedMessage: s.astraLaunched(port),
-      notFoundMessage: s.astraNotFound,
+      restartTitle: s.geminiRestartTitle,
+      restartConfirm: s.geminiRestartConfirm,
+      launchedMessage: s.geminiLaunched(port),
+      notFoundMessage: s.geminiNotFound,
       launch: (restart) =>
-          _patcher.launchAstraWithProxy(port, restartIfRunning: restart),
+          _patcher.launchGeminiWithProxy(port, restartIfRunning: restart),
     );
   }
 
@@ -396,14 +396,14 @@ class _AntigravityPageState extends State<AntigravityPage> {
                       FilledButton.tonalIcon(
                         onPressed: _launching != null
                             ? null
-                            : () => _launchAstra(localPort),
-                        icon: _launching == 'astra'
+                            : () => _launchGemini(localPort),
+                        icon: _launching == 'gemini'
                             ? const SizedBox.square(
                                 dimension: 16,
                                 child: CircularProgressIndicator(strokeWidth: 2),
                               )
                             : const Icon(Icons.auto_awesome_outlined, size: 18),
-                        label: Text(s.astraLaunchAction),
+                        label: Text(s.geminiLaunchAction),
                       ),
                       OutlinedButton.icon(
                         onPressed: () {
@@ -599,7 +599,10 @@ class _AntigravityPageState extends State<AntigravityPage> {
             title: s.antigravityRoutes,
             subtitle: s.antigravityRoutesHint,
             children: [
-              for (final domain in antigravityDomains)
+              for (final domain in [
+                ...antigravityDomains,
+                'gemini.google.com',
+              ])
                 ListTile(
                   dense: true,
                   leading: const Icon(Icons.public_rounded, size: 20),
@@ -630,10 +633,8 @@ class _AntigravityPageState extends State<AntigravityPage> {
               const ListTile(
                 dense: true,
                 leading: Icon(Icons.auto_awesome_outlined, size: 20),
-                title: Text('Astra · astraui.exe'),
-                subtitle: Text(
-                  'astra-island.exe · astra-avatar-engine.exe · astra-*.exe',
-                ),
+                title: Text('Gemini · GeminiAppLauncher.exe'),
+                subtitle: Text('Gemini.exe · GeminiConnector.exe'),
               ),
             ],
           ),

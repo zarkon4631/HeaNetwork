@@ -14,6 +14,7 @@ import '../core/services/diagnostics.dart';
 import '../core/services/latency_tester.dart';
 import '../core/models/route_traffic.dart';
 import '../platform/windows/elevation.dart';
+import '../platform/windows/system_proxy.dart';
 import '../platform/windows/win32.dart' as win32;
 import 'app_state_base.dart';
 
@@ -76,6 +77,8 @@ mixin AppStateConnection on AppStateBase {
   Timer? _subscriptionTimer;
   Future<void>? _antigravityOp;
   int _antigravityGen = 0;
+  HttpServer? _pacServer;
+  int? _pacTargetPort;
 
   bool get isConnected => status == CoreStatus.running;
   bool get isBusy =>
@@ -194,7 +197,59 @@ mixin AppStateConnection on AppStateBase {
     _logSub?.cancel();
     _subscriptionTimer?.cancel();
     _stopStats();
+    unawaited(_stopPacServer());
     trafficTick.dispose();
+  }
+
+  /// Starts a loopback HTTP server serving a domain-only PAC script for
+  /// Antigravity & Gemini and registers it via Windows `AutoConfigURL`.
+  /// No-op when [systemProxy] is absent (tests / Android).
+  Future<void> _enablePac(int targetPort) async {
+    final proxy = systemProxy;
+    if (!isWindows || proxy == null) return;
+    _pacTargetPort = targetPort;
+    try {
+      if (_pacServer == null) {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        _pacServer = server;
+        unawaited(() async {
+          await for (final req in server) {
+            final port = _pacTargetPort;
+            if (port == null) {
+              req.response.statusCode = HttpStatus.serviceUnavailable;
+              await req.response.close();
+              continue;
+            }
+            final script = buildDedicatedPacScript(port);
+            req.response
+              ..statusCode = HttpStatus.ok
+              ..headers.set(
+                HttpHeaders.contentTypeHeader,
+                'application/x-ns-proxy-autoconfig; charset=utf-8',
+              )
+              ..headers.set(HttpHeaders.cacheControlHeader, 'no-store')
+              ..write(script);
+            await req.response.close();
+          }
+        }());
+      }
+      proxy.enablePac('http://127.0.0.1:${_pacServer!.port}/proxy.pac');
+    } on Object catch (e) {
+      debugPrint('HeaNetwork: PAC server failed: $e');
+    }
+  }
+
+  Future<void> _stopPacServer() async {
+    _pacTargetPort = null;
+    final server = _pacServer;
+    _pacServer = null;
+    if (server != null) {
+      try {
+        await server.close(force: true);
+      } on Object {
+        // Ignore shutdown errors.
+      }
+    }
   }
 
   // ---- connect / disconnect ------------------------------------------------
@@ -416,7 +471,13 @@ mixin AppStateConnection on AppStateBase {
       if (gen != _connectGen) throw CoreCancelled();
 
       if (isWindows && settings.mode == ConnectionMode.systemProxy) {
+        await _stopPacServer();
         systemProxy?.enable(mixedPort);
+      } else if (isWindows && agPort != null) {
+        await _enablePac(agPort);
+      } else if (isWindows) {
+        await _stopPacServer();
+        _restoreProxy();
       }
       if (isAndroid) await _writeActive(profile.id, clashPort, secret);
       _clash?.close();
@@ -523,6 +584,7 @@ mixin AppStateConnection on AppStateBase {
   /// Takes down a connection that was only half made.
   Future<void> _abandon() async {
     _stopStats();
+    await _stopPacServer();
     _restoreProxy();
     try {
       await core.stop();
@@ -569,6 +631,7 @@ mixin AppStateConnection on AppStateBase {
     routingProblem = null;
     stackSwitched = false;
     _stopStats();
+    await _stopPacServer();
     _restoreProxy();
     await core.stop();
     activeMode = null;
@@ -737,6 +800,7 @@ mixin AppStateConnection on AppStateBase {
         ),
       );
       if (gen != _antigravityGen) throw CoreCancelled();
+      await _enablePac(agPort);
     } on CoreCancelled {
       if (coreRole == CoreRole.antigravity && core.status != CoreStatus.running) {
         coreRole = CoreRole.none;
@@ -773,6 +837,8 @@ mixin AppStateConnection on AppStateBase {
   Future<void> stopAntigravityProxy() async {
     ++_antigravityGen;
     if (coreRole != CoreRole.antigravity) return;
+    await _stopPacServer();
+    _restoreProxy();
     await core.stop();
     final pending = _antigravityOp;
     if (pending != null) await pending;
@@ -946,6 +1012,8 @@ mixin AppStateConnection on AppStateBase {
     }
     if (_lastStatus == CoreStatus.running && now == CoreStatus.stopped) {
       if (coreRole == CoreRole.antigravity) {
+        unawaited(_stopPacServer());
+        _restoreProxy();
         coreRole = CoreRole.none;
         activeAntigravityProxy = null;
         activeAntigravityPort = null;
@@ -953,6 +1021,7 @@ mixin AppStateConnection on AppStateBase {
       } else {
         // The core died under us: do not leave the system pointing at it.
         _stopStats();
+        unawaited(_stopPacServer());
         _restoreProxy();
         activeMode = null;
         activeMixedPort = null;

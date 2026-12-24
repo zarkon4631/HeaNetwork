@@ -162,15 +162,41 @@ const antigravityDomains = [
   'aicode.googleapis.com',
 ];
 
+const geminiDomains = [
+  'gemini.google.com',
+  'gemini.google',
+  'gemini.gstatic.com',
+  'bard.google.com',
+  'aistudio.google.com',
+  'generativelanguage.googleapis.com',
+  'geminiweb-pa.clients6.google.com',
+  'robinfrontend-pa.googleapis.com',
+  'alkalimakersuite-pa.clients6.google.com',
+  'waa-pa.clients6.google.com',
+  'signaler-pa.clients6.google.com',
+  'proactivebackend-pa.googleapis.com',
+  'jnn-pa.googleapis.com',
+  'speechs3proto2-pa.googleapis.com',
+  'assistant-s3-pa.googleapis.com',
+  'content-push.googleapis.com',
+  'ogads-pa.clients6.google.com',
+  'feedback-pa.clients6.google.com',
+];
+
+const dedicatedProxyDomains = [
+  ...antigravityDomains,
+  ...geminiDomains,
+];
+
 const antigravityProcessPattern =
     r'(?i)((^|[\\/])(Antigravity|Antigravity IDE|Antigravity CLI|agy|language_server_windows_x64)\.exe$|[\\/](Antigravity|Antigravity IDE|agy|\.gemini)[\\/](.*[\\/])?language_server\.exe$)';
 
-const astraProcessPattern =
-    r'(?i)(^|[\\/])(Astra|astraui|astra-[a-z0-9-]+)\.exe$';
+const geminiProcessPattern =
+    r'(?i)(^|[\\/])(Gemini|GeminiAppLauncher|GeminiConnector)\.exe$';
 
 const antigravityProcessPatterns = [
   antigravityProcessPattern,
-  astraProcessPattern,
+  geminiProcessPattern,
 ];
 
 /// The tunnel's own IPv4 address. The subnet deliberately differs from
@@ -662,7 +688,7 @@ class _Plan {
         });
         rules.add({
           'network': 'udp',
-          'domain': antigravityDomains,
+          'domain': dedicatedProxyDomains,
           'action': 'reject',
         });
         rules.add({
@@ -671,7 +697,7 @@ class _Plan {
           'outbound': tagAntigravityProxy,
         });
         rules.add({
-          'domain': antigravityDomains,
+          'domain': dedicatedProxyDomains,
           'action': 'route',
           'outbound': tagAntigravityProxy,
         });
@@ -680,7 +706,10 @@ class _Plan {
           'process_path_regex': antigravityProcessPatterns,
           ...routeTo(RouteAction.proxy),
         });
-        rules.add({'domain': antigravityDomains, ...routeTo(RouteAction.proxy)});
+        rules.add({
+          'domain': dedicatedProxyDomains,
+          ...routeTo(RouteAction.proxy),
+        });
       }
     }
 
@@ -780,7 +809,7 @@ class _Plan {
         'server': server,
       });
       rules.add({
-        'domain': antigravityDomains,
+        'domain': dedicatedProxyDomains,
         'action': 'route',
         'server': server,
       });
