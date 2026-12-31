@@ -1,21 +1,21 @@
 {
   "repo": "shtorm-7/sing-box-extended",
-  "tag": "v1.14.6-extended-2.7.4",
-  "version": "1.14.6-extended-2.7.4",
+  "tag": "v1.14.10-extended-2.7.6",
+  "version": "1.14.10-extended-2.7.6",
   "windows_amd64": {
-    "asset": "sing-box-1.14.6-extended-2.7.4-windows-amd64.zip",
-    "sha256": "1b9d0420913d4606fdf941e1402f5fcf3d677cff5b7beca5be514788ba6eb8ca"
+    "asset": "sing-box-1.14.10-extended-2.7.6-windows-amd64.zip",
+    "sha256": "09177788088dae87eee6bd20b6d4a663c14d3c8ff72f9bc18f28536c6b08bb5e"
   },
   "xray": {
     "repo": "XTLS/Xray-core",
-    "tag": "v26.11.9",
+    "tag": "v26.12.31",
     "asset": "Xray-windows-64.zip",
-    "sha256": "1262522266337b824f07beb8e1375786b437683b3890105469088f8e17e0a69d"
+    "sha256": "541f954e95784443e84a0fe5fd09d636d139e155273b095cd810adc008bcd4b3"
   },
   "rule_sets": {
     "geosite-category-ru": {
       "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ru.srs",
-      "sha256": "6e8e3c3407d5fce6582ba4b78a829e24fbe530bc94ce15e21e7f093b776a45b5"
+      "sha256": "aaee9f911463a7eaaa6e620ffea5bac68b42e43994795a8a48d534b1c586a7d2"
     },
     "geoip-ru": {
       "url": "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-ru.srs",
@@ -23,15 +23,15 @@
     },
     "geosite-google": {
       "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-google.srs",
-      "sha256": "f768416f8b07568a0f92ed004732f3ebec335240b75833839758a770f070bc7e"
+      "sha256": "7087f28aa2bf263d9004dc6afd86cd18a7c1e52768d471284633ed8519d4dc90"
     },
     "geosite-youtube": {
       "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-youtube.srs",
-      "sha256": "39795888360308fe9d05bcaf55294ee36a62761b7c0eb86c0e837a59b3f439d3"
+      "sha256": "e45bc57157d54dd2696bce598fcd3f7068e795928d6fbcd07bb422429feba5c8"
     },
     "geosite-category-ads-all": {
       "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs",
-      "sha256": "2e4cb012fde154b548ec755396c8eb84f345664201ffb986f123216b3ac91969"
+      "sha256": "454f4dbcf11816b496d149a31698c6abbbfb6217a7ae66ad7430794eeb705ab1"
     }
   }
 }

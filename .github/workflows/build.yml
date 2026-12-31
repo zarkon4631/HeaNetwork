@@ -20,7 +20,7 @@ concurrency:
 env:
   FLUTTER_VERSION: 3.50.2
   # The toolchain line the pinned core is developed with.
-  GO_VERSION: 1.27.4
+  GO_VERSION: 1.27.5
   # r28c is the NDK this Flutter release asks for (28.2.13676358), and a patch
   # release of the r28 the core is developed against, so one copy serves both.
   NDK_VERSION: r28c
