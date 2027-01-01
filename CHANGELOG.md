@@ -3,6 +3,14 @@
 Раздел версии публикуется как описание релиза и показывается в приложении
 в блоке «Что нового», поэтому здесь простой текст без оформления.
 
+## 1.0.35
+
+- Обновлены встроенные ядра: sing-box-extended до 1.14.10-extended-2.7.6 и Xray-core до 26.12.31 (на Go 1.27.5).
+- Обновлены встроенные списки маршрутизации (geosite-category-ru, geosite-google, geosite-youtube, geosite-category-ads-all).
+- Адаптирован Android VPN-сервис (HeaVpnService) под обновлённый интерфейс libbox в sing-box 1.14.10.
+
+English: updated bundled cores (sing-box-extended to 1.14.10-extended-2.7.6 and Xray-core to 26.12.31, built with Go 1.27.5), updated bundled routing rule-sets, and adapted Android HeaVpnService for the updated sing-box 1.14.10 libbox PlatformInterface.
+
 ## 1.0.34
 
 - Убрана поддержка Astra; вместо неё добавлена поддержка десктопного приложения Google Gemini рядом с Antigravity.
